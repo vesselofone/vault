@@ -1,0 +1,68 @@
+import Database from 'better-sqlite3';
+import type { VaultEntry } from './types.js';
+
+export interface SearchResult {
+  path: string;
+  score: number;
+  excerpt: string;
+}
+
+const EXCERPT_LEN = 200;
+
+export class VaultFts {
+  private db: InstanceType<typeof Database>;
+
+  constructor(dbPath: string = ':memory:') {
+    this.db = new Database(dbPath);
+    this.db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(
+        path UNINDEXED,
+        content,
+        tokenize='porter unicode61'
+      );
+    `);
+  }
+
+  rebuild(entries: VaultEntry[], readContent: (path: string) => string | null): void {
+    this.db.exec('DELETE FROM vault_fts');
+    const insert = this.db.prepare('INSERT INTO vault_fts(path, content) VALUES (?, ?)');
+    const tx = this.db.transaction(() => {
+      for (const entry of entries) {
+        if (!isText(entry.mimeType)) continue;
+        const text = readContent(entry.path);
+        if (text) insert.run(entry.path, text);
+      }
+    });
+    tx();
+  }
+
+  search(query: string, limit = 20): SearchResult[] {
+    const rows = this.db
+      .prepare(
+        `SELECT path, rank, snippet(vault_fts, 1, '[', ']', '...', 20) AS excerpt
+         FROM vault_fts
+         WHERE vault_fts MATCH ?
+         ORDER BY rank
+         LIMIT ?`
+      )
+      .all(query, limit) as { path: string; rank: number; excerpt: string }[];
+
+    return rows.map(r => ({
+      path: r.path,
+      score: -r.rank,
+      excerpt: r.excerpt.slice(0, EXCERPT_LEN),
+    }));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
+
+function isText(mimeType: string): boolean {
+  return (
+    mimeType.startsWith('text/') ||
+    mimeType === 'application/json' ||
+    mimeType === 'application/yaml'
+  );
+}

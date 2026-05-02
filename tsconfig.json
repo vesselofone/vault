@@ -1,0 +1,7 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/vault-index" },
+    { "path": "packages/vault-mcp" }
+  ]
+}
