@@ -23,6 +23,7 @@ services:
     environment:
       VAULT_AUTH_TOKEN: ${VAULT_AUTH_TOKEN:-${OPENCLAW_GATEWAY_TOKEN}}
       VAULT_ALLOWED_ORIGINS: ${VAULT_ALLOWED_ORIGINS:-}
+      VAULT_BIND: 0.0.0.0
     mem_limit: 256m
     command:
       ["serve",

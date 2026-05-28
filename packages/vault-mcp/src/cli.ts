@@ -22,6 +22,9 @@ Commands:
              VAULT_ALLOWED_ORIGINS    comma-separated CORS origins; default deny
                                       Use * for fully-local installs (token alone
                                       becomes the perimeter — warned in logs).
+             VAULT_BIND               interface to bind; default 127.0.0.1.
+                                      Set to 0.0.0.0 inside Docker so the host
+                                      port forward can reach the listener.
 
   tree   --workspace <path> [--runtime openclaw|hermes] [--depth N]
            Print the workspace file tree
@@ -111,7 +114,9 @@ async function main(): Promise<void> {
         console.error(`${LOG_PREFIX} WARNING: VAULT_ALLOWED_ORIGINS=* combined with auth token shorter than 32 chars is insecure.`);
       }
 
-      await startHttpServer(config, { port, authToken, allowedOrigins });
+      const bind = process.env['VAULT_BIND'] ?? '127.0.0.1';
+
+      await startHttpServer(config, { port, authToken, allowedOrigins, bind });
       return;
     }
 

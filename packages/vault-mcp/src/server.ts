@@ -24,6 +24,7 @@ export interface HttpServerOptions {
   port: number;
   authToken: string;
   allowedOrigins: readonly string[];
+  bind?: string;
 }
 
 const BLOCKED_PATHS = new Set(['.env', '.env.local', '.env.production', 'credentials']);
@@ -333,10 +334,11 @@ export async function startHttpServer(
   options: HttpServerOptions,
 ): Promise<http.Server> {
   const server = createHttpServer(config, options);
+  const bind = options.bind ?? '127.0.0.1';
   await new Promise<void>((resolve, reject) => {
     server.on('error', reject);
-    server.listen(options.port, '127.0.0.1', () => {
-      console.error(`${HTTP_LOG_PREFIX} HTTP listening on 127.0.0.1:${options.port}`);
+    server.listen(options.port, bind, () => {
+      console.error(`${HTTP_LOG_PREFIX} HTTP listening on ${bind}:${options.port}`);
       resolve();
     });
   });
