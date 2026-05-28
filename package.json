@@ -16,7 +16,7 @@
     "clean": "tsc -b --clean && rm -rf packages/*/dist",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

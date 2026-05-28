@@ -1,3 +1,5 @@
+import http from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -5,9 +7,11 @@ import {
   VaultIndexer,
   OpenClawAdapter,
   HermesAdapter,
-  type TreeNode,
-  type VaultEntry,
 } from '@vessel/vault-index';
+
+export const VAULT_VERSION = '0.1.0';
+export const SCHEMA_VERSION = 'vault-v1';
+const HTTP_LOG_PREFIX = '[vault]';
 
 export interface VaultServerConfig {
   agentId: string;
@@ -16,19 +20,26 @@ export interface VaultServerConfig {
   staleMs?: number;
 }
 
-// Paths that must never be served regardless of caller
+export interface HttpServerOptions {
+  port: number;
+  authToken: string;
+  allowedOrigins: readonly string[];
+}
+
 const BLOCKED_PATHS = new Set(['.env', '.env.local', '.env.production', 'credentials']);
 function isBlocked(p: string): boolean {
   const first = p.split('/')[0] ?? '';
   return BLOCKED_PATHS.has(first) || BLOCKED_PATHS.has(p);
 }
 
-export function createVaultServer(config: VaultServerConfig): McpServer {
-  const adapter =
-    config.runtime === 'hermes'
-      ? new HermesAdapter(config.workspaceRoot)
-      : new OpenClawAdapter(config.workspaceRoot);
+function makeAdapter(config: VaultServerConfig) {
+  return config.runtime === 'hermes'
+    ? new HermesAdapter(config.workspaceRoot)
+    : new OpenClawAdapter(config.workspaceRoot);
+}
 
+export function createVaultServer(config: VaultServerConfig): McpServer {
+  const adapter = makeAdapter(config);
   const indexer = new VaultIndexer(
     adapter,
     config.agentId,
@@ -37,7 +48,7 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
 
   const server = new McpServer({
     name: 'vault-mcp',
-    version: '0.1.0',
+    version: VAULT_VERSION,
   });
 
   // ── get_vault_tree ───────────────────────────────────────────────────────
@@ -165,4 +176,169 @@ export async function startStdioServer(config: VaultServerConfig): Promise<void>
   const server = createVaultServer(config);
   const transport = new StdioServerTransport();
   await server.connect(transport);
+}
+
+// ── HTTP REST server ──────────────────────────────────────────────────────────
+// Exposes the same vault capabilities over HTTP for browser UIs (Studio,
+// embedded UI, third-party dashboards) and non-MCP clients.
+// Agents (Claude Desktop, OpenClaw) continue to use startStdioServer.
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
+function isOriginAllowed(origin: string | undefined, allowed: readonly string[]): boolean {
+  if (allowed.length === 0) return false;
+  if (allowed.includes('*')) return true;
+  if (!origin) return false;
+  return allowed.includes(origin);
+}
+
+function applyCorsHeaders(
+  res: http.ServerResponse,
+  origin: string | undefined,
+  allowed: readonly string[],
+): void {
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  if (isOriginAllowed(origin, allowed)) {
+    res.setHeader('Access-Control-Allow-Origin', allowed.includes('*') ? '*' : (origin as string));
+    res.setHeader('Vary', 'Origin');
+  }
+}
+
+const PUBLIC_ROUTES = new Set(['/health', '/vault/health', '/vault/version']);
+
+export function createHttpServer(
+  config: VaultServerConfig,
+  options: HttpServerOptions,
+): http.Server {
+  const adapter = makeAdapter(config);
+  const indexer = new VaultIndexer(
+    adapter,
+    config.agentId,
+    config.staleMs !== undefined ? { staleMs: config.staleMs } : {}
+  );
+
+  return http.createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    applyCorsHeaders(res, origin, options.allowedOrigins);
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204).end();
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json');
+    const url = new URL(req.url ?? '/', `http://localhost`);
+
+    // Public routes — no auth required
+    if (PUBLIC_ROUTES.has(url.pathname)) {
+      if (url.pathname === '/health' || url.pathname === '/vault/health') {
+        res.end(JSON.stringify({ ok: true, agentId: config.agentId, runtime: config.runtime }));
+        return;
+      }
+      if (url.pathname === '/vault/version') {
+        res.end(JSON.stringify({
+          vault: VAULT_VERSION,
+          schema: SCHEMA_VERSION,
+          runtime: config.runtime,
+        }));
+        return;
+      }
+    }
+
+    const auth = req.headers['authorization'] ?? '';
+    const expectedAuth = `Bearer ${options.authToken}`;
+    if (!constantTimeEquals(auth, expectedAuth)) {
+      res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+
+    try {
+      if (url.pathname === '/vault/tree') {
+        const idx = await indexer.getIndex();
+        const depth = parseInt(url.searchParams.get('depth') ?? '0', 10);
+        res.end(JSON.stringify({
+          agentId: idx.agentId,
+          indexedAt: idx.indexedAt,
+          totalFiles: idx.entries.length,
+          tree: indexer.getTree(depth),
+        }));
+        return;
+      }
+
+      if (url.pathname === '/vault/browse') {
+        const p = url.searchParams.get('path') ?? '';
+        if (isBlocked(p)) { res.writeHead(403).end(JSON.stringify({ error: 'Access denied' })); return; }
+        const idx = await indexer.getIndex();
+        const prefix = p ? p.replace(/\/?$/, '/') : '';
+        const entries = idx.entries.filter(e => {
+          if (!e.path.startsWith(prefix)) return false;
+          return !e.path.slice(prefix.length).includes('/');
+        });
+        res.end(JSON.stringify({ path: p || '/', entries }));
+        return;
+      }
+
+      if (url.pathname === '/vault/file') {
+        const p = url.searchParams.get('path') ?? '';
+        if (!p) { res.writeHead(400).end(JSON.stringify({ error: 'path required' })); return; }
+        if (isBlocked(p)) { res.writeHead(403).end(JSON.stringify({ error: 'Access denied' })); return; }
+        const idx = await indexer.getIndex();
+        const entry = idx.entries.find(e => e.path === p);
+        if (!entry) { res.writeHead(404).end(JSON.stringify({ error: 'File not found' })); return; }
+        if (entry.mimeType.startsWith('video/')) {
+          res.end(JSON.stringify({ path: p, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes }));
+          return;
+        }
+        if (entry.mimeType.startsWith('image/')) {
+          const buf = indexer.readBinary(p);
+          res.setHeader('Content-Type', entry.mimeType);
+          res.end(buf ?? Buffer.alloc(0));
+          return;
+        }
+        const text = indexer.readText(p) ?? '';
+        res.end(JSON.stringify({ path: p, mimeType: entry.mimeType, content: text }));
+        return;
+      }
+
+      if (url.pathname === '/vault/search') {
+        const q = url.searchParams.get('q') ?? '';
+        if (!q) { res.writeHead(400).end(JSON.stringify({ error: 'q required' })); return; }
+        const types = url.searchParams.get('types')?.split(',').filter(Boolean);
+        await indexer.getIndex();
+        const results = indexer.search(q, types);
+        res.end(JSON.stringify(results.slice(0, 20)));
+        return;
+      }
+
+      if (url.pathname === '/vault/refresh' && req.method === 'POST') {
+        const idx = await indexer.rebuild();
+        res.end(JSON.stringify({ agentId: idx.agentId, indexedAt: idx.indexedAt, totalFiles: idx.entries.length }));
+        return;
+      }
+
+      res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
+    } catch (err) {
+      console.error(`${HTTP_LOG_PREFIX} HTTP error:`, err);
+      res.writeHead(500).end(JSON.stringify({ error: 'Internal error' }));
+    }
+  });
+}
+
+export async function startHttpServer(
+  config: VaultServerConfig,
+  options: HttpServerOptions,
+): Promise<http.Server> {
+  const server = createHttpServer(config, options);
+  await new Promise<void>((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(options.port, '127.0.0.1', () => {
+      console.error(`${HTTP_LOG_PREFIX} HTTP listening on 127.0.0.1:${options.port}`);
+      resolve();
+    });
+  });
+  return server;
 }
