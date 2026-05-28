@@ -1,0 +1,250 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import type { AddressInfo } from 'node:net';
+import type http from 'node:http';
+import { createHttpServer, SCHEMA_VERSION, VAULT_VERSION } from './server.js';
+
+const TEST_TOKEN = 'a'.repeat(32);
+const OTHER_TOKEN = 'b'.repeat(32);
+
+function makeWorkspace(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vault-test-'));
+  writeFileSync(
+    path.join(dir, 'SOUL.md'),
+    '---\ntype: memory\ndescription: Test agent\n---\n\nHello world.\n',
+  );
+  writeFileSync(path.join(dir, '.env'), 'SECRET=do-not-leak\n');
+  mkdirSync(path.join(dir, 'memory'));
+  writeFileSync(
+    path.join(dir, 'memory', 'USER.md'),
+    '---\ntype: memory\ndescription: User profile\n---\n\nThe user is named test.\n',
+  );
+  return dir;
+}
+
+async function listenOnRandomPort(server: http.Server): Promise<number> {
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+  return (server.address() as AddressInfo).port;
+}
+
+async function closeServer(server: http.Server): Promise<void> {
+  await new Promise<void>(r => server.close(() => r()));
+}
+
+describe('createHttpServer — auth', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['https://vesselofone.com'] },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('rejects authenticated routes without a token', async () => {
+    const res = await fetch(`${baseUrl}/vault/tree`);
+    expect(res.status).toBe(401);
+  });
+
+  it('rejects requests with the wrong token', async () => {
+    const res = await fetch(`${baseUrl}/vault/tree`, {
+      headers: { Authorization: `Bearer ${OTHER_TOKEN}` },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('accepts requests with the correct token', async () => {
+    const res = await fetch(`${baseUrl}/vault/tree`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { totalFiles: number };
+    expect(body.totalFiles).toBeGreaterThan(0);
+  });
+});
+
+describe('createHttpServer — public routes (no auth)', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['https://vesselofone.com'] },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('serves /health without auth', async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; runtime: string };
+    expect(body.ok).toBe(true);
+    expect(body.runtime).toBe('openclaw');
+  });
+
+  it('serves /vault/version without auth', async () => {
+    const res = await fetch(`${baseUrl}/vault/version`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { vault: string; schema: string; runtime: string };
+    expect(body).toEqual({
+      vault: VAULT_VERSION,
+      schema: SCHEMA_VERSION,
+      runtime: 'openclaw',
+    });
+  });
+});
+
+describe('createHttpServer — CORS', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['https://vesselofone.com'] },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('returns 204 for OPTIONS preflight without auth', async () => {
+    const res = await fetch(`${baseUrl}/vault/tree`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://vesselofone.com',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'Authorization',
+      },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://vesselofone.com');
+    expect(res.headers.get('access-control-allow-headers')).toContain('Authorization');
+    expect(res.headers.get('access-control-allow-methods')).toContain('GET');
+  });
+
+  it('echoes allowed origin in ACAO header on real requests', async () => {
+    const res = await fetch(`${baseUrl}/vault/version`, {
+      headers: { Origin: 'https://vesselofone.com' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://vesselofone.com');
+    expect(res.headers.get('vary')).toBe('Origin');
+  });
+
+  it('omits ACAO header for disallowed origin', async () => {
+    const res = await fetch(`${baseUrl}/vault/version`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('omits ACAO when request has no Origin header (curl, agent)', async () => {
+    const res = await fetch(`${baseUrl}/vault/version`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+});
+
+describe('createHttpServer — CORS wildcard', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('responds with ACAO: * for any origin', async () => {
+    const res = await fetch(`${baseUrl}/vault/version`, {
+      headers: { Origin: 'https://any-host.example' },
+    });
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+  });
+});
+
+describe('createHttpServer — blocklist + path traversal', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('returns 403 when reading .env', async () => {
+    const res = await fetch(`${baseUrl}/vault/file?path=${encodeURIComponent('.env')}`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('returns 403 when browsing credentials/', async () => {
+    const res = await fetch(`${baseUrl}/vault/browse?path=credentials`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('returns 404 (not 200) for path traversal attempts', async () => {
+    const res = await fetch(`${baseUrl}/vault/file?path=${encodeURIComponent('../../etc/passwd')}`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(res.status).toBe(404);
+  });
+});

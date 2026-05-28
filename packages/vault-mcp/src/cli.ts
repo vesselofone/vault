@@ -2,17 +2,27 @@
 import path from 'node:path';
 import os from 'node:os';
 import { VaultIndexer, OpenClawAdapter, HermesAdapter } from '@vessel/vault-index';
-import { startStdioServer } from './server.js';
+import { startStdioServer, startHttpServer } from './server.js';
 
 const args = process.argv.slice(2);
 const command = args[0];
+const LOG_PREFIX = '[vault]';
 
 function usage(): void {
-  console.error(`vessel-vault CLI
+  console.error(`vault CLI
 
 Commands:
   serve  --workspace <path> [--runtime openclaw|hermes] [--agent-id <id>]
-           Start the MCP server on stdio (for Claude Desktop / agent use)
+         [--http-port <port>]
+           Start the MCP server on stdio (default) or HTTP (when --http-port is set).
+
+           HTTP mode reads:
+             VAULT_AUTH_TOKEN         bearer token required for /vault/* routes
+                                      (or OPENCLAW_GATEWAY_TOKEN as a fallback)
+             VAULT_ALLOWED_ORIGINS    comma-separated CORS origins; default deny
+                                      Use * for fully-local installs (token alone
+                                      becomes the perimeter — warned in logs).
+
   tree   --workspace <path> [--runtime openclaw|hermes] [--depth N]
            Print the workspace file tree
   search --workspace <path> <query> [--runtime openclaw|hermes]
@@ -60,6 +70,11 @@ function makeIndexer(flags: Record<string, string>): VaultIndexer {
   return new VaultIndexer(adapter, agentId);
 }
 
+function readAllowedOrigins(): string[] {
+  const env = process.env['VAULT_ALLOWED_ORIGINS'] ?? '';
+  return env.split(',').map(s => s.trim()).filter(Boolean);
+}
+
 async function main(): Promise<void> {
   if (!command || command === '--help' || command === '-h') usage();
   const flags = parseArgs(args.slice(1));
@@ -72,14 +87,42 @@ async function main(): Promise<void> {
         : path.join(os.homedir(), '.openclaw', 'workspace', 'default');
     const workspaceRoot = flags['workspace'] ?? defaultRoot;
     const agentId = flags['agent-id'] ?? path.basename(workspaceRoot);
-    await startStdioServer({ agentId, workspaceRoot, runtime });
+    const config = { agentId, workspaceRoot, runtime };
+
+    const httpPortStr = flags['http-port'];
+    if (httpPortStr) {
+      const port = parseInt(httpPortStr, 10);
+      if (isNaN(port) || port < 1 || port > 65535) {
+        console.error(`${LOG_PREFIX} Invalid --http-port: ${httpPortStr}`);
+        process.exit(1);
+      }
+
+      const authToken =
+        process.env['VAULT_AUTH_TOKEN'] ??
+        process.env['OPENCLAW_GATEWAY_TOKEN'] ??
+        '';
+      if (!authToken) {
+        console.error(`${LOG_PREFIX} VAULT_AUTH_TOKEN (or OPENCLAW_GATEWAY_TOKEN) is required in HTTP mode`);
+        process.exit(1);
+      }
+
+      const allowedOrigins = readAllowedOrigins();
+      if (allowedOrigins.includes('*') && authToken.length < 32) {
+        console.error(`${LOG_PREFIX} WARNING: VAULT_ALLOWED_ORIGINS=* combined with auth token shorter than 32 chars is insecure.`);
+      }
+
+      await startHttpServer(config, { port, authToken, allowedOrigins });
+      return;
+    }
+
+    await startStdioServer(config);
     return;
   }
 
   const indexer = makeIndexer(flags);
 
   if (command === 'tree') {
-    const idx = await indexer.getIndex();
+    await indexer.getIndex();
     const depth = flags['depth'] ? parseInt(flags['depth'], 10) : 0;
     const tree = indexer.getTree(depth);
     console.log(JSON.stringify(tree, null, 2));

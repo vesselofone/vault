@@ -1,19 +1,32 @@
-# vessel-vault sidecar — merged into vessel/packages/infra/vessel/docker-compose.yml
+# vault sidecar — merged into the host's docker-compose.yml
 # vault-mcp runs alongside the agent on port 18791 (localhost only).
-# It mounts the same workspace volume as the openclaw/hermes container.
+# It mounts the same workspace volume as the openclaw/hermes container, read-only.
+#
+# Required env vars on the host:
+#   VAULT_AUTH_TOKEN          bearer token for the /vault/* HTTP routes
+#                             (OPENCLAW_GATEWAY_TOKEN is accepted as a fallback)
+#   VAULT_ALLOWED_ORIGINS     comma-separated CORS origins; default deny
+#                             Use * for fully-local installs.
+# Optional:
+#   VAULT_VERSION             pinned image tag; default: latest
+#   VESSEL_AGENT_ID           agent identifier; default: agent
+#   OPENCLAW_WORKSPACE_DIR    host path to the workspace; default: /home/node/.openclaw/workspace
 
 services:
-  vault-mcp:
-    image: ghcr.io/vessel-vault/vault-mcp:${VAULT_VERSION:-latest}
+  vault:
+    image: ghcr.io/vesselofone/vault:${VAULT_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:18791:18791"
     volumes:
       - ${OPENCLAW_WORKSPACE_DIR:-/home/node/.openclaw/workspace}:/workspace:ro
     environment:
-      VAULT_WORKSPACE: /workspace
-      VAULT_RUNTIME: openclaw
-      VAULT_AGENT_ID: ${VESSEL_AGENT_ID:-agent}
+      VAULT_AUTH_TOKEN: ${VAULT_AUTH_TOKEN:-${OPENCLAW_GATEWAY_TOKEN}}
+      VAULT_ALLOWED_ORIGINS: ${VAULT_ALLOWED_ORIGINS:-}
     mem_limit: 256m
-    depends_on:
-      - openclaw
+    command:
+      ["serve",
+       "--workspace", "/workspace",
+       "--runtime", "openclaw",
+       "--agent-id", "${VESSEL_AGENT_ID:-agent}",
+       "--http-port", "18791"]
