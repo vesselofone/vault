@@ -25,7 +25,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@vessel/vault-index": "*",
-    "zod": "^3.23.0"
+    "zod": "^4.4.3"
   },
   "publishConfig": {
     "access": "public"

@@ -22,6 +22,7 @@ COPY packages/vault-mcp/bin ./packages/vault-mcp/bin
 ENV VAULT_RUNTIME=openclaw
 ENV VAULT_WORKSPACE=/workspace
 ENV VAULT_AGENT_ID=agent
+ENV VAULT_BIND=0.0.0.0
 
 EXPOSE 18791
 
