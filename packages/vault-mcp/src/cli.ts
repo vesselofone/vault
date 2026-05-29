@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { VaultIndexer, OpenClawAdapter, HermesAdapter } from '@vessel/vault-index';
 import { startStdioServer, startHttpServer, VAULT_VERSION, SCHEMA_VERSION } from './server.js';
+import { resolveAuthToken } from './auth.js';
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -10,6 +12,11 @@ const LOG_PREFIX = '[vault]';
 
 if (command === '--version' || command === '-v') {
   console.log(`vault ${VAULT_VERSION} (schema ${SCHEMA_VERSION})`);
+  process.exit(0);
+}
+
+if (command === 'gen-token') {
+  console.log(randomBytes(32).toString('hex'));
   process.exit(0);
 }
 
@@ -24,15 +31,23 @@ Commands:
            HTTP mode reads:
              VAULT_AUTH_TOKEN         bearer token required for /vault/* routes
                                       (or OPENCLAW_GATEWAY_TOKEN as a fallback)
+                                      If unset, vault generates one on first run
+                                      and persists it to VAULT_STATE_DIR.
              VAULT_ALLOWED_ORIGINS    comma-separated CORS origins; default deny
                                       Use * for fully-local installs (token alone
                                       becomes the perimeter — warned in logs).
              VAULT_BIND               interface to bind; default 127.0.0.1.
                                       Set to 0.0.0.0 inside Docker so the host
                                       port forward can reach the listener.
+             VAULT_STATE_DIR          where vault keeps generated tokens and
+                                      indexes; default ~/.vault.
 
            In HTTP mode an embedded file browser is served at GET / unless
            --no-ui is set.
+
+  gen-token
+           Generate a random 32-byte hex token and print it. Use to populate
+           VAULT_AUTH_TOKEN explicitly in scripts, compose files, or CI.
 
   --version, -v
            Print version and exit.
@@ -111,14 +126,7 @@ async function main(): Promise<void> {
         process.exit(1);
       }
 
-      const authToken =
-        process.env['VAULT_AUTH_TOKEN'] ??
-        process.env['OPENCLAW_GATEWAY_TOKEN'] ??
-        '';
-      if (!authToken) {
-        console.error(`${LOG_PREFIX} VAULT_AUTH_TOKEN (or OPENCLAW_GATEWAY_TOKEN) is required in HTTP mode`);
-        process.exit(1);
-      }
+      const authToken = resolveAuthToken(agentId);
 
       const allowedOrigins = readAllowedOrigins();
       if (allowedOrigins.includes('*') && authToken.length < 32) {

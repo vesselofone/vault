@@ -174,6 +174,18 @@ const UI_HTML = `<!doctype html>
   const statusDot = $('status-dot');
   const statusText = $('status-text');
 
+  // Token can arrive three ways, in order of precedence:
+  //   1. URL fragment #token=... (one-click link from Studio, OpenClaw, etc.)
+  //   2. localStorage (a previous paste — survives reload)
+  //   3. Auth prompt (first-time setup)
+  // After we consume a fragment we strip it from the URL so the token does
+  // not sit in the address bar, browser history, or referrer headers.
+  const fragMatch = location.hash.match(/[#&]token=([^&]+)/);
+  if (fragMatch) {
+    localStorage.setItem('vault_auth_token', decodeURIComponent(fragMatch[1]));
+    history.replaceState({}, '', location.pathname + location.search);
+  }
+
   let token = localStorage.getItem('vault_auth_token') || '';
   let selectedPath = null;
   let searchTimer = null;
