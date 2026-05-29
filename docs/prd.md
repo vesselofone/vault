@@ -67,22 +67,79 @@ Goal: the same user who can see their agent's files can change them, with guardr
 - Conflict resolution if the agent and the user write the same file simultaneously. V2 assumes the runtime serializes its own writes.
 - Cross-runtime portability (V3).
 
-## V3 — Portable identity
+## V3 — Portable identity (the `.agent` format)
 
-Goal: a user can export their agent and re-import it later, in the same runtime, with no loss.
+Goal: a user can export their agent as a single portable file and re-import it later, in the same runtime, with no loss. The format becomes a stable open spec that any tool can read and write.
+
+**Format**
+
+- Extension: **`.agent`** — internally a zip + `manifest.json`, same on-disk layout as `.docx`, `.epub`, `.jar`. Power users can rename to `.zip` and inspect with any zip tool; vault accepts both extensions on import.
+- Schema: **`agent-schema-v1`** — formally published as JSON Schema in `docs/agent-format.md`. The spec lives independently of vault; vault is the reference implementation.
+- MIME type (to register with IANA post-V3 stabilization): `application/vnd.vessel.agent+zip`.
 
 **Scope**
 
-- `vault-schema-v1` published as JSON Schema in `docs/schema-v1.md`. See that doc for the formal spec.
-- New endpoints: `GET /vault/export` (returns a `.vault` zip), `POST /vault/import` (accepts one).
-- Bundle contents: `manifest.json` (schema version, source runtime, timestamp, content list) + the files themselves under their canonical paths.
+- New endpoints: `GET /vault/export` (returns an `.agent` bundle), `POST /vault/import` (accepts one).
+- Bundle contents: `manifest.json` (schema version, source runtime, timestamp, content list with sha256 hashes) + the files themselves under their canonical paths.
 - Bundle includes: `memory`, `skill`, `config`, `cron`. Bundle excludes: `session` (runtime history, not identity).
 - Same-runtime round-trip is lossless: export from OpenClaw, import into a fresh OpenClaw vessel, every file lands at the same path with the same frontmatter.
 - UI: Export button on the embedded UI and Studio card. Import is drag-and-drop.
 
 **Out of scope for V3**
 
-- Cross-runtime import. Trying to import an OpenClaw bundle into Hermes returns a structured incompatibility report — no partial writes.
+- Cross-runtime import (V4).
+- Hosted cloud backup (V3.5a).
+- Git workspace integration (V3.5b).
+
+## V3.5a — Vessel-hosted bundle backup
+
+Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage, restore it from any device, version it across time. This is the revenue product the user always retains an exit from (the local `.agent` download from V3 stays free forever).
+
+**Scope (vault repo)**
+
+- `vault backup --to vessel` CLI helper that authenticates against the Vessel API and uploads the current bundle.
+- Optional periodic backup via cron / systemd.
+
+**Scope (Vessel monorepo — out of this repo)**
+
+- Storage backend (R2 / S3 / GCS).
+- Versioning + retention (free tier: 5 most recent backups; paid: configurable).
+- Restore endpoint that streams an `.agent` bundle back.
+- Studio UI for "Backups" — list, download, restore.
+
+**Pricing direction (TBD)**
+
+- Free tier: up to 5 backups per agent, 100MB per bundle, 30-day retention.
+- Paid tier: unlimited backups, larger bundles, indefinite retention, scheduled cron backups.
+
+**Why this exists and is honest**
+
+The `.agent` format is open and the local download is always free. Users can keep their bundles on a USB stick, Google Drive, S3, anywhere. Vessel-hosted backup is *better* (sync, versioning, restore from any device) — that is what people pay for. Vault is not the lock-in mechanism; Vessel-hosted backup is a premium service alongside it.
+
+## V3.5b — Git workspace integration (developer power feature)
+
+Goal: developers who already use git treat the agent workspace as a git repo. Vault surfaces git state in the UI so non-CLI users can also commit and push.
+
+**Shape**
+
+- The agent's workspace IS a git repo. The user runs `git init`, `git remote add`, etc. themselves.
+- Vault ships a sensible default `.gitignore` (sessions, runtime sqlite, caches) installable via `vault git init`.
+- The UI shows a header badge: `● 3 uncommitted`, `↓ 2 behind`, `↑ 1 ahead`, or `✓ in sync`.
+- Per-file indicators on items with uncommitted changes.
+- Settings panel option: "Sync with GitHub" — buttons for pull / commit-and-push.
+- `vault git status` CLI mirrors `git status` scoped to recognized vault file types.
+
+**Why this pairs with V3 / V3.5a**
+
+- `.agent` bundle = snapshot. Self-contained, single-file.
+- Git workspace = history. Granular commits, branches, diffs, PRs.
+- Vessel-hosted backup = managed snapshots.
+
+A serious user lives in all three. Vault makes them visible to non-developers via the UI without replacing git.
+
+## V4 — Cross-runtime portability and live observability
+
+Goal: import an agent across runtimes through explicit translators, and watch the file system change in real time.
 
 ## V4 — Cross-runtime portability and live observability
 
@@ -95,6 +152,30 @@ Goal: import an agent across runtimes through explicit translators, and watch th
 - Import UI surfaces translation results: green for clean, yellow for degraded, red for declined, with reasons per file.
 - `GET /vault/events` (Server-Sent Events) stream emitting create/modify/delete from the workspace as the agent operates. Lets a UI render live what the agent just touched.
 - Audit log (introduced in V2) gains a queryable filter: by file type, by time window, by caller.
+
+## V4.5 — Public agent marketplace
+
+Goal: a user can discover, fork, and install agents that other people published. Built on the foundations of V3 (`.agent` format) and V3.5b (git workspaces).
+
+**Shape**
+
+- `vesselofone.com/marketplace` page driven by GitHub topic search — `topic:agent-format` or similar. Vessel doesn't host the agents; we discover them.
+- "Install" button on a listing performs a `git clone` + `vault import` into a new workspace, or downloads the latest tagged `.agent` bundle from releases.
+- Filter by agent role (Lawyer, Marketer, Accountant, …), by runtime (OpenClaw, Hermes), by rating, by recency.
+- Author identity is just the GitHub author; community moderation is the GitHub abuse model. Vessel only adds discovery.
+
+**Why this is cheap to build**
+
+- The catalog backend is GitHub's search API.
+- Authentication is OAuth-with-GitHub.
+- Storage costs are zero — agents live in their authors' repos.
+- The Studio UI is a thin wrapper around what is essentially a curated package registry.
+
+**Why this is strategic**
+
+- A public marketplace is the natural place for the "AI hire" framing to manifest: `vesselofone.com/marketplace/lawyer` lists every lawyer agent the community has published. Customer signs up for Vessel, installs one in two clicks.
+- Vault becomes the underlying format; Vessel becomes the discovery and runtime layer.
+- Agent authors get GitHub-native CI: linting, tests, schema validation on PRs.
 
 ## V5 — Hosted multi-agent console + `vault://` URIs
 
@@ -167,6 +248,7 @@ OpenClaw and Hermes ship together with vault, so this is mostly an internal coor
 
 These do not block V1 but need to be answered before V3:
 
-- **Bundle format**: `.vault` (custom extension on a zip) vs `.tar.gz` with `vault.json` manifest. Custom extension is friendlier for users; `.tar.gz` is friendlier for tooling.
+- ~~**Bundle format**~~: **Decided 2026-05-29** — `.agent` (custom extension on a zip), spec named `agent-schema-v1`. Vault accepts both `.agent` and `.zip` on import. MIME type `application/vnd.vessel.agent+zip` to register post-V3.
 - **npm scope**: keep `@vessel/*` (matches existing publishes) or migrate to `@vesselofone/*` (matches GitHub org). Pick one and stick.
 - **License of contributed adapters**: do third-party adapters need to be MIT to live in this repo, or can they be in their own repos under their own licenses?
+- **Marketplace topic name**: `agent-format` is the leading candidate for the GitHub topic that V4.5 surfaces; confirm before announcing.

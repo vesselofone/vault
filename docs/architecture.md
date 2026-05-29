@@ -108,7 +108,7 @@ After an adapter emits files, `vault-index` runs each one through:
 3. **Description extractor** — first non-frontmatter prose paragraph.
 4. **FTS5 ingest** — content goes into the search index keyed by path.
 
-The full type and frontmatter contract is in [schema-v1.md](schema-v1.md).
+The full type and frontmatter contract is in [agent-format.md](agent-format.md).
 
 ## Storage
 
@@ -144,7 +144,7 @@ Tokens are compared in constant time. There is no token rotation in V1 — resta
 - **Read-only workspace mount by default.** The Docker image declares the workspace volume `:ro`. V2 introduces an opt-in writable mount; the read-only default does not change.
 - **Path traversal blocked.** `path` parameters are resolved against `workspaceRoot` and rejected if they escape.
 - **Hard blocklist.** `.env*`, `credentials/`, and adapter-declared immutable paths cannot be read or written via any transport.
-- **No network egress by default.** Vault makes no outbound calls. Relay mode (V5) is opt-in via explicit `--relay` flag.
+- **No network egress by default.** Vault makes no outbound calls. Pattern B registration (V5) is initiated by the user, not by vault — vault hands the user a token to paste into Vessel; no agent-driven outbound connection.
 - **Audit log on every write (V2+).** Tampering with the audit log is detected on next read (HMAC chain).
 - **No agent-level data leaves the host without the user enabling relay or export.**
 
@@ -162,7 +162,7 @@ Logs are structured JSON to stdout. Suggested fields: `ts, level, event, path?, 
 | Extension | Interface | Lives where |
 |---|---|---|
 | New runtime adapter | `RuntimeAdapter` | `packages/vault-index/src/adapters/` |
-| New file type *(V3+)* | Extension of `FILE_TYPES` + classifier rule + frontmatter schema | `packages/vault-index/src/types.ts` + `schema-v1.md` |
+| New file type *(V3+)* | Extension of `FILE_TYPES` + classifier rule + frontmatter schema | `packages/vault-index/src/types.ts` + `agent-format.md` |
 | New transport | Direct dependency on `@vessel/vault-index` | New package |
 | Custom UI | `@vessel/vault-ui-react` component, or implement against the HTTP REST contract | Anywhere |
 | Cross-runtime translator *(V4+)* | `RuntimeTranslator(from, to)` | `packages/vault-translators/` (new) |

@@ -59,11 +59,12 @@ npx @vessel/vault-mcp serve --workspace ~/.agent --runtime generic
 | [docs/vision.md](docs/vision.md) | Why vault exists and what success looks like |
 | [docs/prd.md](docs/prd.md) | Capability phases V1–V5, scope, non-goals |
 | [docs/architecture.md](docs/architecture.md) | Components, contracts, security model, extension points |
-| [docs/schema-v1.md](docs/schema-v1.md) | The cross-runtime file-system interchange spec |
+| [docs/agent-format.md](docs/agent-format.md) | The `.agent` file format and `agent-schema-v1` spec |
+| [docs/deployment.md](docs/deployment.md) | Three deployment shapes (loopback, LAN, public) and three product patterns (Vessel hosted, self-hosted registered, pure self-hosted) |
 
 ## Status
 
-Alpha. The HTTP REST surface and MCP tool names are stable for V1. The schema (`vault-schema-v1`) is provisional until a second runtime adapter contributed from outside this repo lands.
+Alpha. The HTTP REST surface and MCP tool names are stable for V1. The schema (`agent-schema-v1`) is provisional until a second runtime adapter contributed from outside this repo lands.
 
 Vault is sponsored by [Vessel](https://vesselofone.com), which uses it to render every customer's agent files in Studio. The Vessel monorepo is the canonical first consumer; everything Vessel needs from vault is what an external developer adding vault to their own agent will need.
 

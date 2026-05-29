@@ -6,9 +6,9 @@ Thanks for your interest. Vault is a small, opinionated codebase — read [docs/
 
 | Want to | Read first |
 |---|---|
-| Add support for a new runtime | [docs/architecture.md](docs/architecture.md) — Adapter contract; [docs/schema-v1.md](docs/schema-v1.md) |
+| Add support for a new runtime | [docs/architecture.md](docs/architecture.md) — Adapter contract; [docs/agent-format.md](docs/agent-format.md) |
 | Add a new MCP tool or HTTP route | [docs/prd.md](docs/prd.md) — see which phase it belongs to |
-| Change the schema | [docs/schema-v1.md](docs/schema-v1.md) — versioning rules |
+| Change the schema | [docs/agent-format.md](docs/agent-format.md) — versioning rules |
 | File a bug | Use the bug template |
 
 ## Local development
@@ -69,21 +69,21 @@ Squash on merge to keep history readable, except for substantive multi-step feat
 
 This is the most common substantive contribution. The shape:
 
-1. File a `New runtime adapter` issue first. Describe the runtime's workspace layout and where each file type maps onto vault-schema-v1.
+1. File a `New runtime adapter` issue first. Describe the runtime's workspace layout and where each file type maps onto agent-schema-v1.
 2. Implement `RuntimeAdapter` in `packages/vault-index/src/adapters/<runtime>.ts`.
 3. Register the new `RuntimeId` in `packages/vault-index/src/types.ts`.
 4. Add classification rules if the runtime uses non-standard paths.
 5. Add a test workspace under `packages/vault-index/test-fixtures/<runtime>/`.
-6. Update [docs/schema-v1.md](docs/schema-v1.md) with the mapping table for the new runtime.
+6. Update [docs/agent-format.md](docs/agent-format.md) with the mapping table for the new runtime.
 
 Adapters do not validate frontmatter or classify file types — that is the indexer's job. Keep adapters thin.
 
 ## Changing the schema
 
-`vault-schema-v1` is the contract every runtime and tool depends on. Changes have outsized blast radius.
+`agent-schema-v1` is the contract every runtime and tool depends on. Changes have outsized blast radius.
 
 - **Additive within v1** (new optional frontmatter field, new file type): PR with the change + updated docs. No coordinated review required across adapters.
-- **Breaking change** (renames, required-field additions, type semantics shift): bump to `vault-schema-v2`. Requires explicit sign-off from every runtime adapter owner and a migration path documented in `docs/schema-v2.md`.
+- **Breaking change** (renames, required-field additions, type semantics shift): bump to `agent-schema-v2`. Requires explicit sign-off from every runtime adapter owner and a migration path documented in `docs/agent-format-v2.md`.
 
 ## Security
 
