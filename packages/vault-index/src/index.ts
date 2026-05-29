@@ -32,14 +32,30 @@ const MIME: Record<string, string> = {
   '.csv': 'text/csv',
 };
 
+// Classification rules. Order matters — more specific patterns first.
+// Tested in classifier.test.ts. When changing, update docs/schema-v1.md too.
 const PATH_TYPE_MAP: Array<[RegExp, FileType]> = [
-  [/^(SOUL|memory|bank\/)/i, 'memory'],
+  // Skill bundles
   [/^skills?\//i, 'skill'],
+
+  // Session — explicit task runs come before generic tasks/cron handling
   [/^sessions?\//i, 'session'],
-  [/^canvas\//i, 'canvas'],
-  [/^cron\//i, 'cron'],
-  [/^(config|\.openclaw|settings)/i, 'config'],
-  [/^db\//i, 'memory'],
+  [/^tasks\/runs/i, 'session'],
+
+  // Cron — scheduled task definitions
+  [/^(cron|schedules?)\//i, 'cron'],
+  [/^tasks\/(scheduled|cron)\//i, 'cron'],
+
+  // Canvas — agent-generated artifacts
+  [/^(canvas|outputs)\//i, 'canvas'],
+
+  // Memory — agent identity files (root) + identity/memory/bank/db dirs
+  [/^(SOUL|AGENTS|IDENTITY|USER|HEARTBEAT|BOOTSTRAP|TOOLS)\.\w+$/i, 'memory'],
+  [/^(memory|bank|identity|db)\//i, 'memory'],
+
+  // Config — known runtime configs at root + config-flavored dirs
+  [/^(openclaw|hermes|vessel|claude|mcp)\.json$/i, 'config'],
+  [/^(config|settings|privacy|\.openclaw|\.hermes)\//i, 'config'],
 ];
 
 export class VaultIndexer {
@@ -148,7 +164,7 @@ export class VaultIndexer {
   }
 }
 
-function inferType(relPath: string): FileType {
+export function inferType(relPath: string): FileType {
   const p = relPath.replace(/\\/g, '/');
   for (const [pattern, type] of PATH_TYPE_MAP) {
     if (pattern.test(p)) return type;
