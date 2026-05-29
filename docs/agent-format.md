@@ -1,4 +1,4 @@
-# vault-schema-v1
+# agent-schema-v1
 
 The interchange spec. This is what makes vault portable across runtimes: every adapter, every UI, every third-party tool reads and writes against this schema, not against any one runtime's filesystem conventions.
 
@@ -6,7 +6,7 @@ The spec is provisional in V1 (one repo controls all the adapters). It locks in 
 
 ## Versioning
 
-- Current version: `vault-schema-v1` (this document).
+- Current version: `agent-schema-v1` (this document).
 - The version string travels in every export bundle's `manifest.json` and in `GET /vault/version`.
 - Breaking changes bump to `v2`. Additive changes are allowed within `v1` (new optional frontmatter fields, new file-type values), with a `schemaMinor` bump in `GET /vault/version`.
 - Adapters and translators declare which schema versions they support. Vault refuses to load an adapter declaring a version it does not understand.
@@ -131,7 +131,7 @@ Cross-runtime round-trips have no byte-identity guarantee. The translator may re
 
 ## Mapping examples
 
-### OpenClaw → vault-schema-v1
+### OpenClaw → agent-schema-v1
 
 The OpenClawAdapter exposes file paths relative to the workspace root (typically `~/.openclaw/`). Paths are not rewritten — the classifier recognizes both the current OpenClaw layout and the older root-files convention.
 
@@ -160,7 +160,7 @@ The OpenClawAdapter exposes file paths relative to the workspace root (typically
 | `cron/<file>`, `schedules/<file>` | `cron` |
 | `.openclaw/<file>`, `config/<file>`, `settings/<file>` | `config` |
 
-### Hermes → vault-schema-v1
+### Hermes → agent-schema-v1
 
 The HermesAdapter exposes both real files and a synthetic `db/memories.jsonl` view of the Hermes SQLite `memories` table.
 
@@ -190,4 +190,4 @@ Until V3 ships, the following may change without a major version bump:
 - The frontmatter contract per type may add optional fields.
 - Adapter classification rules may refine (a file currently `other` may be reclassified into a known type).
 
-Once V3 ships and the first third-party translator is in the wild, the only changes allowed within `v1` are: new optional frontmatter fields, new optional file types. Anything else bumps to `vault-schema-v2`.
+Once V3 ships and the first third-party translator is in the wild, the only changes allowed within `v1` are: new optional frontmatter fields, new optional file types. Anything else bumps to `agent-schema-v2`.
