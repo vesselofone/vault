@@ -13,16 +13,36 @@ const TREE = {
 };
 
 let lastAuth: string | null = null;
+let lastWrite: { method: string; url: string; body: unknown } | null = null;
 
-function mockFetch() {
+const FILE_BODY = '---\ntype: memory\ndescription: i am the soul\n---\nbody text\n';
+
+interface FetchOpts {
+  writable?: boolean;
+  putStatus?: number;
+  putBody?: unknown;
+  postStatus?: number;
+  postBody?: unknown;
+}
+
+function mockFetch(opts: FetchOpts = {}) {
   return vi.fn(async (url: string, init?: RequestInit) => {
     const headers = (init?.headers ?? {}) as Record<string, string>;
     lastAuth = headers['Authorization'] ?? null;
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'PUT' || method === 'POST') {
+      lastWrite = { method, url, body: init?.body ? JSON.parse(init.body as string) : null };
+      if (method === 'PUT') return new Response(JSON.stringify(opts.putBody ?? { path: 'memory/SOUL.md', hash: 'sha256:new' }), { status: opts.putStatus ?? 200 });
+      return new Response(JSON.stringify(opts.postBody ?? { path: 'memory/SOUL.md', hash: 'sha256:new' }), { status: opts.postStatus ?? 200 });
+    }
+    if (url.includes('/health')) {
+      return new Response(JSON.stringify({ ok: true, writable: opts.writable ?? false }), { status: 200 });
+    }
     if (url.includes('/vault/tree')) {
       return new Response(JSON.stringify(TREE), { status: 200 });
     }
     if (url.includes('/vault/file')) {
-      return new Response(JSON.stringify({ path: 'memory/SOUL.md', content: 'i am the soul', mimeType: 'text/markdown' }), { status: 200 });
+      return new Response(JSON.stringify({ path: 'memory/SOUL.md', content: FILE_BODY, mimeType: 'text/markdown', hash: 'sha256:abc' }), { status: 200 });
     }
     if (url.includes('/vault/search')) {
       return new Response(JSON.stringify([{ path: 'memory/SOUL.md', excerpt: 'soul match' }]), { status: 200 });
@@ -32,7 +52,7 @@ function mockFetch() {
 }
 
 describe('VaultCard', () => {
-  beforeEach(() => { lastAuth = null; vi.stubGlobal('fetch', mockFetch()); });
+  beforeEach(() => { lastAuth = null; lastWrite = null; vi.stubGlobal('fetch', mockFetch()); });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   it('loads and groups the tree by type', async () => {
@@ -47,12 +67,91 @@ describe('VaultCard', () => {
     render(<VaultCard endpoint="http://vault.test" token="t" />);
     await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
     fireEvent.click(screen.getByText('SOUL.md'));
-    await waitFor(() => expect(screen.getByText('i am the soul')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('body text', { exact: false })).toBeTruthy());
   });
 
   it('sends the bearer token on requests', async () => {
     render(<VaultCard endpoint="http://vault.test" token="secret-123" />);
     await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
     expect(lastAuth).toBe('Bearer secret-123');
+  });
+
+  it('hides Edit when the server is read-only', async () => {
+    vi.stubGlobal('fetch', mockFetch({ writable: false }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('body text', { exact: false })).toBeTruthy());
+    expect(screen.queryByText('Edit')).toBeNull();
+  });
+
+  it('shows Edit when writable, and Save issues a PUT/POST with the baseHash', async () => {
+    vi.stubGlobal('fetch', mockFetch({ writable: true }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
+
+    fireEvent.click(screen.getByText('Edit')); // structured editor
+    const desc = await screen.findByLabelText('field-value-description');
+    fireEvent.change(desc, { target: { value: 'updated soul' } });
+    fireEvent.click(screen.getByText('Save'));
+
+    await waitFor(() => expect(lastWrite).toBeTruthy());
+    expect(lastWrite?.url).toContain('/vault/frontmatter');
+    const body = lastWrite?.body as { fields: Record<string, string>; baseHash: string };
+    expect(body.baseHash).toBe('sha256:abc');
+    expect(body.fields.description).toBe('updated soul');
+  });
+
+  it('raw editor Save issues a PUT of full content', async () => {
+    vi.stubGlobal('fetch', mockFetch({ writable: true }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('Edit raw')).toBeTruthy());
+    fireEvent.click(screen.getByText('Edit raw'));
+    const ta = await screen.findByLabelText('raw-editor');
+    fireEvent.change(ta, { target: { value: 'totally new content' } });
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(lastWrite).toBeTruthy());
+    expect(lastWrite?.method).toBe('PUT');
+    expect((lastWrite?.body as { content: string }).content).toBe('totally new content');
+  });
+
+  it('shows the conflict message on a 409', async () => {
+    vi.stubGlobal('fetch', mockFetch({ writable: true, postStatus: 409, postBody: { error: 'precondition_failed' } }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
+    fireEvent.click(screen.getByText('Edit'));
+    fireEvent.click(await screen.findByText('Save'));
+    await waitFor(() => expect(screen.getByText('Reload')).toBeTruthy());
+    expect(screen.getByText(/changed since you opened it/)).toBeTruthy();
+  });
+
+  it('shows the field error inline on a 422', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      writable: true,
+      postStatus: 422,
+      postBody: { error: 'validation_failed', issues: [{ field: 'description', message: 'description is required' }] },
+    }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
+    fireEvent.click(screen.getByText('Edit'));
+    fireEvent.click(await screen.findByText('Save'));
+    await waitFor(() => expect(screen.getByText('description is required', { exact: false })).toBeTruthy());
+  });
+
+  it('readOnly prop hides Edit even when the server is writable', async () => {
+    vi.stubGlobal('fetch', mockFetch({ writable: true }));
+    render(<VaultCard endpoint="http://vault.test" token="t" readOnly />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('body text', { exact: false })).toBeTruthy());
+    expect(screen.queryByText('Edit')).toBeNull();
   });
 });

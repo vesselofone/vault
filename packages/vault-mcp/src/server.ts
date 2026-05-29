@@ -47,11 +47,14 @@ function makeAdapter(config: VaultServerConfig) {
     : new OpenClawAdapter(config.workspaceRoot);
 }
 
-// Writer options shared by both transports. Audit is enabled only when writes
-// are — the log lives next to the agent's token/index under ~/.vault/<agentId>/.
-function writerOptions(config: VaultServerConfig): { writable: boolean; auditDir?: string } {
-  const writable = config.writable ?? false;
-  return writable ? { writable, auditDir: stateDirForAgent(config.agentId) } : { writable };
+// Writer options shared by both transports. auditDir is ALWAYS wired (not just
+// when writable) so the trail stays readable on a read-only server — including
+// one that wrote in a prior session and restarted read-only. This is safe:
+// AuditLog construction touches no disk (the key loads lazily), read() of a
+// missing log returns empty without creating anything, and a read-only server
+// never appends (write() refuses with not_writable first).
+function writerOptions(config: VaultServerConfig): { writable: boolean; auditDir: string } {
+  return { writable: config.writable ?? false, auditDir: stateDirForAgent(config.agentId) };
 }
 
 export function createVaultServer(config: VaultServerConfig): McpServer {

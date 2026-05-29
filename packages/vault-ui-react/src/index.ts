@@ -8,4 +8,7 @@ export type {
   VaultTreeNode,
   SearchHit,
   VaultFileResponse,
+  HealthResponse,
+  WriteResponse,
+  WriteErrorBody,
 } from './types.js';

@@ -33,7 +33,12 @@ export function Agent() {
 | `endpoint` | `string` | Origin the vault server is reachable at |
 | `token` | `string?` | Bearer token for `/vault/*` routes |
 | `pollMs` | `number?` | If set, poll the tree at this cadence for live updates (off by default) |
+| `readOnly` | `boolean?` | Force-disable editing even when the server reports writable |
 | `className` / `style` | — | Passed to the root element |
+
+### Editing (V2)
+
+When the server is started `--writable`, the card shows an **Edit** affordance (it queries `GET /health` for the `writable` capability — pass `readOnly` to suppress it regardless). `memory`/`skill` files open a structured frontmatter-field editor (saved via `POST /vault/frontmatter`, which preserves the body and nested fields); any text file can be edited raw (saved via `PUT /vault/file`). Edits carry the file's content hash, so a concurrent change surfaces a **conflict** prompt (409) rather than silently clobbering; invalid frontmatter shows the offending field inline (422).
 
 ### Theming
 

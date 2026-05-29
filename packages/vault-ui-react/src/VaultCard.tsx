@@ -10,6 +10,8 @@ export interface VaultCardProps {
   token?: string;
   /** If set, poll the tree at this cadence (ms) for live updates. Off by default. */
   pollMs?: number;
+  /** Force-disable editing even when the server reports writable. */
+  readOnly?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -19,9 +21,10 @@ const TYPE_LABEL: Record<FileType, string> = {
   memory: 'Memory', skill: 'Skills', cron: 'Scheduled', config: 'Config',
   canvas: 'Canvas', session: 'Sessions', other: 'Other',
 };
+// Types that open a structured (frontmatter-cards) editor by default; others
+// open the raw full-content editor.
+const STRUCTURED_TYPES = new Set<FileType>(['memory', 'skill']);
 
-// Neutral palette via CSS custom properties so a host can theme the card
-// without forking it. No brand colors hard-coded.
 const vars = {
   fg: 'var(--vault-fg, #1c2024)',
   muted: 'var(--vault-muted, #6b7280)',
@@ -29,6 +32,7 @@ const vars = {
   panel: 'var(--vault-panel, #f6f7f9)',
   border: 'var(--vault-border, #e3e6ea)',
   accent: 'var(--vault-accent, #3b82f6)',
+  danger: 'var(--vault-danger, #b91c1c)',
   radius: 'var(--vault-radius, 8px)',
   font: 'var(--vault-font, system-ui, -apple-system, Segoe UI, Roboto, sans-serif)',
   mono: 'var(--vault-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
@@ -44,17 +48,56 @@ function signature(entries: VaultEntry[]): string {
   return entries.map((e) => `${e.path}:${e.sizeBytes}:${e.modifiedAt}`).join('|');
 }
 
+interface Field { key: string; value: string }
+
+// Parse TOP-LEVEL scalar frontmatter lines into editable cards. Indented
+// (nested) lines and unknown structure are intentionally left untouched — they
+// round-trip through the server's frontmatter merge, which preserves them.
+function parseScalars(content: string): Field[] {
+  const m = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return [];
+  const out: Field[] = [];
+  for (const line of m[1]!.split('\n')) {
+    if (/^\s/.test(line)) continue; // skip nested lines
+    const mm = line.match(/^([A-Za-z0-9_-]+):\s?(.*)$/);
+    if (mm) out.push({ key: mm[1]!, value: mm[2] ?? '' });
+  }
+  return out;
+}
+
+function isTextMime(mime: string | undefined): boolean {
+  if (!mime) return true;
+  return !mime.startsWith('image/') && !mime.startsWith('video/');
+}
+
 export function VaultCard(props: VaultCardProps): ReactElement {
-  const { endpoint, token, pollMs, className, style } = props;
+  const { endpoint, token, pollMs, readOnly, className, style } = props;
   const client = useMemo(() => createVaultClient(endpoint, token), [endpoint, token]);
 
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [content, setContent] = useState<string>('');
+  const [fileHash, setFileHash] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [writable, setWritable] = useState(false);
+
+  // Edit state.
+  const [editMode, setEditMode] = useState<null | 'structured' | 'raw'>(null);
+  const [draftFields, setDraftFields] = useState<Field[]>([]);
+  const [draftRaw, setDraftRaw] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [issues, setIssues] = useState<Array<{ field: string; message: string }>>([]);
+  const [conflict, setConflict] = useState(false);
   const sigRef = useRef('');
+
+  const selectedEntry = useMemo(
+    () => entries.find((e) => e.path === selected) ?? null,
+    [entries, selected],
+  );
+  const editing = editMode !== null;
 
   const loadTree = useCallback(
     async (signal?: AbortSignal) => {
@@ -73,7 +116,6 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     [client],
   );
 
-  // Initial load + reload when endpoint/token change.
   useEffect(() => {
     const ctrl = new AbortController();
     sigRef.current = '';
@@ -81,14 +123,23 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     return () => ctrl.abort();
   }, [loadTree]);
 
-  // Optional live polling.
+  // Capability probe — only show Edit when the server is writable (and the host
+  // didn't force readOnly).
+  useEffect(() => {
+    if (readOnly) { setWritable(false); return; }
+    const ctrl = new AbortController();
+    client.health(ctrl.signal).then((h) => setWritable(!!h.writable)).catch(() => { /* read-only */ });
+    return () => ctrl.abort();
+  }, [client, readOnly]);
+
+  // Live polling. The open editor keeps its own draft state, so a tree refresh
+  // never clobbers an in-progress edit — we only re-fetch the file on demand.
   useEffect(() => {
     if (!pollMs || pollMs <= 0) return;
     const id = setInterval(() => void loadTree(), pollMs);
     return () => clearInterval(id);
   }, [pollMs, loadTree]);
 
-  // Debounced search.
   useEffect(() => {
     const q = query.trim();
     if (!q) { setHits(null); return; }
@@ -105,18 +156,88 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     async (path: string) => {
       setSelected(path);
       setContent('Loading…');
+      setEditMode(null);
+      setSaveError(null);
+      setIssues([]);
+      setConflict(false);
       try {
         const data = await client.file(path);
         setContent(data.content ?? `(binary or non-text — ${data.mimeType ?? 'unknown'})`);
+        setFileHash(data.hash ?? null);
       } catch (e) {
         const msg = e instanceof VaultHttpError && e.status === 403
           ? 'Access denied (blocked path).'
           : (e as Error).message;
         setContent(msg);
+        setFileHash(null);
       }
     },
     [client],
   );
+
+  const startEdit = useCallback(
+    (mode: 'structured' | 'raw') => {
+      setSaveError(null);
+      setIssues([]);
+      setConflict(false);
+      if (mode === 'structured') setDraftFields(parseScalars(content));
+      else setDraftRaw(content);
+      setEditMode(mode);
+    },
+    [content],
+  );
+
+  const afterSave = useCallback(
+    (path: string) => {
+      setEditMode(null);
+      void openFile(path); // re-fetch fresh content + hash
+    },
+    [openFile],
+  );
+
+  const handleSaveError = useCallback((e: unknown) => {
+    if (e instanceof VaultHttpError) {
+      if (e.status === 409) { setConflict(true); return; }
+      if (e.status === 422 && e.body?.issues) { setIssues(e.body.issues); return; }
+      setSaveError(e.body?.code ? `${e.body.code} (${e.status})` : e.message);
+      return;
+    }
+    setSaveError((e as Error).message);
+  }, []);
+
+  const save = useCallback(async () => {
+    if (!selected) return;
+    setSaving(true);
+    setSaveError(null);
+    setIssues([]);
+    try {
+      if (editMode === 'structured') {
+        const fields: Record<string, unknown> = {};
+        for (const f of draftFields) if (f.key.trim()) fields[f.key.trim()] = f.value;
+        await client.putFrontmatter(selected, fields, fileHash ?? undefined);
+      } else {
+        await client.writeFile(selected, draftRaw, fileHash ?? undefined);
+      }
+      afterSave(selected);
+    } catch (e) {
+      handleSaveError(e);
+    } finally {
+      setSaving(false);
+    }
+  }, [selected, editMode, draftFields, draftRaw, fileHash, client, afterSave, handleSaveError]);
+
+  const reload = useCallback(async () => {
+    if (!selected) return;
+    const data = await client.file(selected);
+    const fresh = data.content ?? '';
+    setContent(fresh);
+    setFileHash(data.hash ?? null);
+    if (editMode === 'raw') setDraftRaw(fresh);
+    else setDraftFields(parseScalars(fresh));
+    setConflict(false);
+    setSaveError(null);
+    setIssues([]);
+  }, [selected, client, editMode]);
 
   const grouped = useMemo(() => {
     const g: Record<FileType, VaultEntry[]> = {
@@ -125,6 +246,9 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     for (const e of entries) (g[e.type] ?? g.other).push(e);
     return g;
   }, [entries]);
+
+  const canEdit =
+    writable && !!selected && !!selectedEntry && isTextMime(selectedEntry.mimeType);
 
   return (
     <div className={className} style={{ ...styles.root, ...style }}>
@@ -174,8 +298,94 @@ export function VaultCard(props: VaultCardProps): ReactElement {
       <div style={styles.viewer}>
         {selected ? (
           <>
-            <div style={styles.breadcrumb}>{selected}</div>
-            <pre style={styles.pre}>{content}</pre>
+            <div style={styles.viewerHead}>
+              <div style={styles.breadcrumb}>{selected}</div>
+              {canEdit && !editing && (
+                <div style={styles.actions}>
+                  {STRUCTURED_TYPES.has(selectedEntry!.type) && (
+                    <button style={styles.btn} onClick={() => startEdit('structured')}>Edit</button>
+                  )}
+                  <button style={styles.btnGhost} onClick={() => startEdit('raw')}>Edit raw</button>
+                </div>
+              )}
+            </div>
+
+            {editing ? (
+              <div style={styles.editor}>
+                {conflict && (
+                  <div style={styles.conflict}>
+                    This file changed since you opened it. Reload to get the latest, then re-apply your edit.
+                    <button style={styles.btn} onClick={() => void reload()}>Reload</button>
+                  </div>
+                )}
+                {issues.length > 0 && (
+                  <div style={styles.issues}>
+                    {issues.map((i, n) => (
+                      <div key={n}>
+                        <strong>{i.field}</strong>: {i.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {saveError && <div style={styles.error}>{saveError}</div>}
+
+                {editMode === 'structured' ? (
+                  <div>
+                    {draftFields.map((f, idx) => {
+                      const hasIssue = issues.some((i) => i.field === f.key);
+                      return (
+                        <div key={idx} style={styles.card}>
+                          <input
+                            aria-label={`field-key-${idx}`}
+                            style={styles.fieldKey}
+                            value={f.key}
+                            onChange={(e) =>
+                              setDraftFields((d) => d.map((x, i) => (i === idx ? { ...x, key: e.target.value } : x)))
+                            }
+                          />
+                          <input
+                            aria-label={`field-value-${f.key}`}
+                            style={{ ...styles.fieldValue, ...(hasIssue ? styles.fieldError : null) }}
+                            value={f.value}
+                            onChange={(e) =>
+                              setDraftFields((d) => d.map((x, i) => (i === idx ? { ...x, value: e.target.value } : x)))
+                            }
+                          />
+                          <button
+                            style={styles.btnGhost}
+                            aria-label={`remove-${f.key}`}
+                            onClick={() => setDraftFields((d) => d.filter((_, i) => i !== idx))}
+                          >✕</button>
+                        </div>
+                      );
+                    })}
+                    <button
+                      style={styles.btnGhost}
+                      onClick={() => setDraftFields((d) => [...d, { key: '', value: '' }])}
+                    >+ Add field</button>
+                    <div style={styles.hint}>
+                      Edits the file&apos;s frontmatter fields; the body and any nested fields are preserved.
+                    </div>
+                  </div>
+                ) : (
+                  <textarea
+                    aria-label="raw-editor"
+                    style={styles.textarea}
+                    value={draftRaw}
+                    onChange={(e) => setDraftRaw(e.target.value)}
+                  />
+                )}
+
+                <div style={styles.actions}>
+                  <button style={styles.btn} disabled={saving} onClick={() => void save()}>
+                    {saving ? 'Saving…' : 'Save'}
+                  </button>
+                  <button style={styles.btnGhost} disabled={saving} onClick={() => setEditMode(null)}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <pre style={styles.pre}>{content}</pre>
+            )}
           </>
         ) : (
           <div style={styles.placeholder}>Select a file to view it.</div>
@@ -205,8 +415,21 @@ const styles: Record<string, CSSProperties> = {
   excerpt: { color: vars.muted, fontSize: 12 },
   empty: { color: vars.muted, padding: 12 },
   viewer: { flex: 1, overflow: 'auto', padding: 14 },
-  breadcrumb: { fontFamily: vars.mono, fontSize: 12, color: vars.muted, marginBottom: 10, wordBreak: 'break-all' },
+  viewerHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 },
+  breadcrumb: { fontFamily: vars.mono, fontSize: 12, color: vars.muted, wordBreak: 'break-all' },
+  actions: { display: 'flex', gap: 8, marginTop: 10 },
+  btn: { padding: '6px 12px', border: 'none', borderRadius: 6, background: vars.accent, color: '#fff', cursor: 'pointer', font: 'inherit' },
+  btnGhost: { padding: '6px 10px', border: `1px solid ${vars.border}`, borderRadius: 6, background: vars.bg, color: vars.fg, cursor: 'pointer', font: 'inherit' },
   pre: { margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: vars.mono, fontSize: 13, lineHeight: 1.5 },
   placeholder: { color: vars.muted },
-  error: { color: '#b91c1c', fontSize: 12, padding: '0 12px 8px' },
+  error: { color: vars.danger, fontSize: 12, padding: '0 0 8px' },
+  editor: { display: 'flex', flexDirection: 'column' },
+  card: { display: 'flex', gap: 8, marginBottom: 6, alignItems: 'center' },
+  fieldKey: { width: 140, padding: '6px 8px', border: `1px solid ${vars.border}`, borderRadius: 6, font: vars.mono, color: vars.muted, background: vars.panel },
+  fieldValue: { flex: 1, padding: '6px 8px', border: `1px solid ${vars.border}`, borderRadius: 6, font: 'inherit', background: vars.bg, color: vars.fg },
+  fieldError: { border: `1px solid ${vars.danger}` },
+  textarea: { width: '100%', minHeight: 280, padding: 10, border: `1px solid ${vars.border}`, borderRadius: 6, fontFamily: vars.mono, fontSize: 13, lineHeight: 1.5, boxSizing: 'border-box' },
+  hint: { color: vars.muted, fontSize: 12, marginTop: 6 },
+  conflict: { background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', padding: 10, borderRadius: 6, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' },
+  issues: { background: '#fef2f2', border: `1px solid #fecaca`, color: vars.danger, padding: 10, borderRadius: 6, marginBottom: 10, fontSize: 13 },
 };

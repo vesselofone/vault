@@ -33,4 +33,26 @@ export interface VaultFileResponse {
   path?: string;
   content?: string;
   mimeType?: string;
+  /** Scheme-tagged content hash ("sha256:…"); used as baseHash for a write. */
+  hash?: string | null;
+}
+
+export interface HealthResponse {
+  ok?: boolean;
+  writable?: boolean;
+  runtime?: string;
+  vault?: string;
+}
+
+export interface WriteResponse {
+  path: string;
+  hash: string;
+  bytesWritten?: number;
+}
+
+/** Body of a failed write — `code` is the WriteErrorCode, `issues` for 422. */
+export interface WriteErrorBody {
+  code: string;
+  issues?: Array<{ field: string; message: string }>;
+  currentHash?: string | null;
 }

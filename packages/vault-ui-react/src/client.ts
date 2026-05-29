@@ -3,14 +3,21 @@ import type {
   VaultTreeNode,
   SearchHit,
   VaultFileResponse,
+  HealthResponse,
+  WriteResponse,
+  WriteErrorBody,
 } from './types.js';
 
 export class VaultHttpError extends Error {
   readonly status: number;
-  constructor(status: number, path: string) {
+  // Parsed JSON error body when present — carries `code` (WriteErrorCode) and,
+  // for a 422, `issues` pointing at the offending field(s).
+  readonly body: WriteErrorBody | undefined;
+  constructor(status: number, path: string, body?: WriteErrorBody) {
     super(`vault ${path} → ${status}`);
     this.name = 'VaultHttpError';
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -18,6 +25,11 @@ export interface VaultClient {
   tree(signal?: AbortSignal): Promise<VaultEntry[]>;
   file(path: string, signal?: AbortSignal): Promise<VaultFileResponse>;
   search(query: string, signal?: AbortSignal): Promise<SearchHit[]>;
+  health(signal?: AbortSignal): Promise<HealthResponse>;
+  /** PUT full content. Throws VaultHttpError (with body) on 4xx/5xx. */
+  writeFile(path: string, content: string, baseHash?: string, reason?: string): Promise<WriteResponse>;
+  /** POST frontmatter field merge (server-side, preserves body/nested/unknown). */
+  putFrontmatter(path: string, fields: Record<string, unknown>, baseHash?: string): Promise<WriteResponse>;
 }
 
 function flatten(node: VaultTreeNode, out: VaultEntry[]): VaultEntry[] {
@@ -33,15 +45,32 @@ function flatten(node: VaultTreeNode, out: VaultEntry[]): VaultEntry[] {
  */
 export function createVaultClient(endpoint: string, token?: string): VaultClient {
   const base = endpoint.replace(/\/+$/, '');
-  const headers: Record<string, string> = token
-    ? { Authorization: `Bearer ${token}` }
-    : {};
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
   async function get(path: string, signal?: AbortSignal): Promise<Response> {
-    const init: RequestInit = signal ? { headers, signal } : { headers };
+    const init: RequestInit = signal ? { headers: authHeaders, signal } : { headers: authHeaders };
     const res = await fetch(base + path, init);
     if (!res.ok) throw new VaultHttpError(res.status, path);
     return res;
+  }
+
+  // Parse the JSON error body (best-effort) so callers can read code/issues.
+  async function errorBody(res: Response): Promise<WriteErrorBody | undefined> {
+    try {
+      return (await res.json()) as WriteErrorBody;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function send(method: 'PUT' | 'POST', path: string, payload: unknown): Promise<WriteResponse> {
+    const res = await fetch(base + path, {
+      method,
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new VaultHttpError(res.status, path, await errorBody(res));
+    return (await res.json()) as WriteResponse;
   }
 
   return {
@@ -57,6 +86,26 @@ export function createVaultClient(endpoint: string, token?: string): VaultClient
     async search(query, signal) {
       const res = await get(`/vault/search?q=${encodeURIComponent(query)}`, signal);
       return (await res.json()) as SearchHit[];
+    },
+    async health(signal) {
+      // /health is public (no auth needed) but sending the header is harmless.
+      const res = await get('/health', signal);
+      return (await res.json()) as HealthResponse;
+    },
+    writeFile(path, content, baseHash, reason) {
+      return send('PUT', '/vault/file', {
+        path,
+        content,
+        ...(baseHash !== undefined ? { baseHash } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      });
+    },
+    putFrontmatter(path, fields, baseHash) {
+      return send('POST', '/vault/frontmatter', {
+        path,
+        fields,
+        ...(baseHash !== undefined ? { baseHash } : {}),
+      });
     },
   };
 }
