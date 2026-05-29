@@ -20,26 +20,46 @@ const UI_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vault</title>
+<title>Vault · Vessel</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230a0f1e'/><circle cx='16' cy='16' r='10' fill='none' stroke='%23a78bfa' stroke-width='2.5'/><circle cx='16' cy='16' r='2.5' fill='%23a78bfa'/></svg>">
 <style>
   :root {
-    --bg: #0e1116;
-    --panel: #161b22;
-    --panel-2: #1c2128;
-    --border: #30363d;
-    --fg: #e6edf3;
-    --fg-dim: #8b949e;
-    --accent: #a5b4fc;
-    --ok: #3fb950;
-    --warn: #d29922;
-    --err: #f85149;
-    --memory: #79c0ff;
-    --skill: #d2a8ff;
-    --session: #ffa657;
-    --canvas: #7ee787;
-    --cron: #ff7b72;
-    --config: #f0883e;
-    --other: #8b949e;
+    /* Vessel brand palette
+     * aether       — deep navy, surfaces
+     * vessel-silver — warm silver, body text
+     * vessel-iris   — lavender, accent + identity color
+     * emerald / amber / red — semantic */
+    --aether: #0a0f1e;
+    --aether-800: #131a2e;
+    --aether-700: #1a2240;
+    --silver-100: #e8edf5;
+    --silver-300: #b3bbc9;
+    --silver-400: #8a93a5;
+    --iris-300: #c4b5fd;
+    --iris-400: #a78bfa;
+    --iris-500: #8b5cf6;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+
+    --bg: var(--aether);
+    --panel: var(--aether-800);
+    --panel-2: var(--aether-700);
+    --border: #252e4a;
+    --fg: var(--silver-100);
+    --fg-dim: var(--silver-400);
+    --accent: var(--iris-400);
+    --ok: var(--emerald);
+    --warn: var(--amber);
+    --err: var(--red);
+
+    --memory: var(--iris-400);
+    --skill: var(--iris-300);
+    --session: var(--amber);
+    --canvas: var(--emerald);
+    --cron: var(--red);
+    --config: #fb923c;
+    --other: var(--silver-400);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -112,9 +132,10 @@ const UI_HTML = `<!doctype html>
   }
   .auth-screen input:focus { outline: none; border-color: var(--accent); }
   .auth-screen button {
-    background: var(--accent); color: #0e1116; border: none;
+    background: var(--accent); color: var(--aether); border: none;
     padding: 8px 20px; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px;
   }
+  .auth-screen button:hover { background: var(--iris-300); }
   .auth-screen .err { color: var(--err); font-size: 12px; min-height: 1em; }
   .search-hits { padding: 4px 0; }
   .search-hit {
@@ -131,13 +152,13 @@ const UI_HTML = `<!doctype html>
   .swatch.cron { background: var(--cron); }
   .swatch.config { background: var(--config); }
   .swatch.other { background: var(--other); }
-  .badge.memory { background: var(--memory); color: #0e1116; }
-  .badge.skill { background: var(--skill); color: #0e1116; }
-  .badge.session { background: var(--session); color: #0e1116; }
-  .badge.canvas { background: var(--canvas); color: #0e1116; }
-  .badge.cron { background: var(--cron); color: #0e1116; }
-  .badge.config { background: var(--config); color: #0e1116; }
-  .badge.other { background: var(--other); color: #0e1116; }
+  .badge.memory { background: var(--memory); color: var(--aether); }
+  .badge.skill { background: var(--skill); color: var(--aether); }
+  .badge.session { background: var(--session); color: var(--aether); }
+  .badge.canvas { background: var(--canvas); color: var(--aether); }
+  .badge.cron { background: var(--cron); color: var(--aether); }
+  .badge.config { background: var(--config); color: var(--aether); }
+  .badge.other { background: var(--other); color: var(--aether); }
 </style>
 </head>
 <body>

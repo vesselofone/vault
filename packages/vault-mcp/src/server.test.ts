@@ -144,7 +144,7 @@ describe('createHttpServer — embedded UI', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
     const body = await res.text();
-    expect(body).toContain('<title>Vault</title>');
+    expect(body).toContain('<title>Vault');
     expect(body).toContain(VAULT_VERSION);
     expect(body).toContain(SCHEMA_VERSION);
   });
