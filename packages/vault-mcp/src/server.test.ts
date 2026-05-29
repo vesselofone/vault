@@ -100,9 +100,10 @@ describe('createHttpServer — public routes (no auth)', () => {
   it('serves /health without auth', async () => {
     const res = await fetch(`${baseUrl}/health`);
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; runtime: string };
+    const body = (await res.json()) as { ok: boolean; runtime: string; vault: string };
     expect(body.ok).toBe(true);
     expect(body.runtime).toBe('openclaw');
+    expect(body.vault).toBe(VAULT_VERSION);
   });
 
   it('serves /vault/version without auth', async () => {
@@ -114,6 +115,89 @@ describe('createHttpServer — public routes (no auth)', () => {
       schema: SCHEMA_VERSION,
       runtime: 'openclaw',
     });
+  });
+});
+
+describe('createHttpServer — embedded UI', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('serves the HTML UI at GET / without auth', async () => {
+    const res = await fetch(`${baseUrl}/`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    const body = await res.text();
+    expect(body).toContain('<title>Vault</title>');
+    expect(body).toContain(VAULT_VERSION);
+    expect(body).toContain(SCHEMA_VERSION);
+  });
+
+  it('serves the same UI at /index.html', async () => {
+    const res = await fetch(`${baseUrl}/index.html`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+  });
+
+  it('serves the UI at /vault/ui for proxied deployments', async () => {
+    const res = await fetch(`${baseUrl}/vault/ui`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+  });
+
+  it('does NOT shadow the authed /vault/browse API with the UI', async () => {
+    // Regression — /vault/browse used to be in UI_ROUTES and clobbered the JSON endpoint.
+    const res = await fetch(`${baseUrl}/vault/browse`);
+    expect(res.status).toBe(401);
+    expect(res.headers.get('content-type')).not.toContain('text/html');
+  });
+
+  it('does not match POST / to the UI', async () => {
+    const res = await fetch(`${baseUrl}/`, { method: 'POST' });
+    expect(res.status).toBe(401);
+  });
+});
+
+describe('createHttpServer — UI disabled', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'], serveUi: false },
+    );
+    port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('returns 401 at GET / when serveUi is false', async () => {
+    const res = await fetch(`${baseUrl}/`);
+    expect(res.status).toBe(401);
   });
 });
 

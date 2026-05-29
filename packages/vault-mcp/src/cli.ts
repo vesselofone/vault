@@ -2,18 +2,23 @@
 import path from 'node:path';
 import os from 'node:os';
 import { VaultIndexer, OpenClawAdapter, HermesAdapter } from '@vessel/vault-index';
-import { startStdioServer, startHttpServer } from './server.js';
+import { startStdioServer, startHttpServer, VAULT_VERSION, SCHEMA_VERSION } from './server.js';
 
 const args = process.argv.slice(2);
 const command = args[0];
 const LOG_PREFIX = '[vault]';
 
+if (command === '--version' || command === '-v') {
+  console.log(`vault ${VAULT_VERSION} (schema ${SCHEMA_VERSION})`);
+  process.exit(0);
+}
+
 function usage(): void {
-  console.error(`vault CLI
+  console.error(`vault CLI (v${VAULT_VERSION})
 
 Commands:
   serve  --workspace <path> [--runtime openclaw|hermes] [--agent-id <id>]
-         [--http-port <port>]
+         [--http-port <port>] [--no-ui]
            Start the MCP server on stdio (default) or HTTP (when --http-port is set).
 
            HTTP mode reads:
@@ -25,6 +30,12 @@ Commands:
              VAULT_BIND               interface to bind; default 127.0.0.1.
                                       Set to 0.0.0.0 inside Docker so the host
                                       port forward can reach the listener.
+
+           In HTTP mode an embedded file browser is served at GET / unless
+           --no-ui is set.
+
+  --version, -v
+           Print version and exit.
 
   tree   --workspace <path> [--runtime openclaw|hermes] [--depth N]
            Print the workspace file tree
@@ -115,8 +126,9 @@ async function main(): Promise<void> {
       }
 
       const bind = process.env['VAULT_BIND'] ?? '127.0.0.1';
+      const serveUi = !flags['no-ui'];
 
-      await startHttpServer(config, { port, authToken, allowedOrigins, bind });
+      await startHttpServer(config, { port, authToken, allowedOrigins, bind, serveUi });
       return;
     }
 

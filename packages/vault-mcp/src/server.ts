@@ -25,6 +25,7 @@ export interface HttpServerOptions {
   authToken: string;
   allowedOrigins: readonly string[];
   bind?: string;
+  serveUi?: boolean;
 }
 
 const BLOCKED_PATHS = new Set(['.env', '.env.local', '.env.production', 'credentials']);
@@ -210,6 +211,10 @@ function applyCorsHeaders(
 }
 
 const PUBLIC_ROUTES = new Set(['/health', '/vault/health', '/vault/version']);
+// UI accessible at the bare root (for self-hosters who hit http://localhost:18791/)
+// and under /vault/ui (for hosts where vault is reverse-proxied under a /vault prefix,
+// like the Cloudflare tunnel ingress used by Vessel).
+const UI_ROUTES = new Set(['/', '/index.html', '/vault/ui']);
 
 export function createHttpServer(
   config: VaultServerConfig,
@@ -231,13 +236,30 @@ export function createHttpServer(
       return;
     }
 
-    res.setHeader('Content-Type', 'application/json');
     const url = new URL(req.url ?? '/', `http://localhost`);
+
+    // Embedded UI — public, served as text/html, no auth required for the page itself.
+    // The UI's API calls (/vault/*) are still authed.
+    if (options.serveUi !== false && req.method === 'GET' && UI_ROUTES.has(url.pathname)) {
+      // Lazy import keeps the UI string out of the stdio-only code path.
+      const { renderUi } = await import('./ui.js');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(renderUi());
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json');
 
     // Public routes — no auth required
     if (PUBLIC_ROUTES.has(url.pathname)) {
       if (url.pathname === '/health' || url.pathname === '/vault/health') {
-        res.end(JSON.stringify({ ok: true, agentId: config.agentId, runtime: config.runtime }));
+        res.end(JSON.stringify({
+          ok: true,
+          agentId: config.agentId,
+          runtime: config.runtime,
+          vault: VAULT_VERSION,
+        }));
         return;
       }
       if (url.pathname === '/vault/version') {
