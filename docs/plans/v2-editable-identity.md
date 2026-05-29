@@ -1,5 +1,7 @@
 # V2 — Editable Identity: Implementation Plan
 
+> **Status (current):** ✅ **M1–M6 complete and merged** (#28 write core · #29 conditional writes/hashing · #30 validation · #31 audit log · #32 HTTP routes · #33 UI editors). All milestones are covered by automated tests (unit + `scripts/verify-v2.mjs` e2e + CI green). **⚠️ Manual end-to-end verification is still pending** — the editors have not yet been exercised in a real browser or against a live agent. The sections below are the original build plan, retained for reference.
+
 > **How to use this plan (new session, start here).**
 > This is the self-contained build+test plan for vault's V2 phase. You can pick it up cold.
 > 1. Read the context anchors below first, then this plan top to bottom.

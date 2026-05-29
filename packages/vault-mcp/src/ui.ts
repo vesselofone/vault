@@ -198,6 +198,20 @@ const UI_HTML = `<!doctype html>
     padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 11px;
   }
   .settings-actions button:hover { color: var(--fg); border-color: var(--fg-dim); }
+  /* Editor (V2 — writable). */
+  section .actions { display: flex; gap: 8px; margin: 10px 0; }
+  section button.edit-btn { background: var(--accent); color: var(--aether); border: none; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  section button.edit-btn:disabled { opacity: 0.6; cursor: default; }
+  section button.ghost-btn { background: transparent; border: 1px solid var(--border); color: var(--fg-dim); padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+  section button.ghost-btn:hover { color: var(--fg); border-color: var(--fg-dim); }
+  section textarea.raw-edit { width: 100%; min-height: 320px; background: var(--panel); border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 12px; font: 13px/1.5 ui-monospace, "SF Mono", monospace; box-sizing: border-box; }
+  section .fm-card { display: flex; gap: 8px; margin-bottom: 6px; align-items: center; }
+  section .fm-card input.k { width: 150px; background: var(--panel-2); border: 1px solid var(--border); color: var(--fg-dim); border-radius: 4px; padding: 6px 8px; font-family: ui-monospace, monospace; }
+  section .fm-card input.v { flex: 1; background: var(--panel); border: 1px solid var(--border); color: var(--fg); border-radius: 4px; padding: 6px 8px; }
+  section .fm-card input.v.bad { border-color: var(--err); }
+  section .editor-issues { background: rgba(248,113,113,0.1); border: 1px solid var(--err); color: var(--err); padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 12px; }
+  section .editor-conflict { background: rgba(251,191,36,0.1); border: 1px solid var(--warn); color: var(--warn); padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  section .editor-hint { color: var(--fg-dim); font-size: 11px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -252,6 +266,16 @@ const UI_HTML = `<!doctype html>
   let selectedPath = null;
   let searchTimer = null;
   let allEntries = [];
+
+  // Edit state (V2). writable is probed from /health; the Edit affordance is
+  // hidden when false. currentContent/currentHash back the open editor; editing
+  // + editMode suspend the live poll so it can't redraw under an open editor.
+  let writable = false;
+  let currentContent = '';
+  let currentHash = null;
+  let editing = false;
+  let editMode = null; // 'structured' | 'raw'
+  let editFields = [];
 
   // Live updates: poll the tree on an interval so the file list reflects what
   // the agent just touched, without a manual refresh. The server keeps a short
@@ -412,6 +436,7 @@ const UI_HTML = `<!doctype html>
   // button and the next poll are the recovery path.
   async function pollTree() {
     if (document.hidden) return;
+    if (editing) return; // don't redraw under an open editor
     try {
       const res = await fetch('/vault/tree', { headers: authHeaders() });
       if (!res.ok) return;
@@ -450,16 +475,177 @@ const UI_HTML = `<!doctype html>
       }
       if (!res.ok) throw new Error('file ' + res.status);
       const data = await res.json();
+      editing = false;
+      editMode = null;
+      currentContent = data.content !== undefined ? data.content : null;
+      currentHash = data.hash || null;
       const entry = allEntries.find((e) => e.path === path);
       const badge = entry ? '<span class="badge ' + entry.type + '">' + entry.type + '</span>' : '';
+      const canEdit = writable && data.content !== undefined;
+      const structured = entry && (entry.type === 'memory' || entry.type === 'skill');
+      const actions = canEdit
+        ? '<div class="actions">'
+          + (structured ? '<button class="edit-btn" id="edit-structured">Edit</button>' : '')
+          + '<button class="ghost-btn" id="edit-raw">Edit raw</button>'
+          + '</div>'
+        : '';
       const body = data.content !== undefined
         ? '<pre>' + escapeHtml(data.content) + '</pre>'
         : '<pre>(binary or non-text content — ' + escapeHtml(data.mimeType || 'unknown') + ')</pre>';
-      viewer.innerHTML = '<div class="breadcrumb">' + badge + escapeHtml(path) + '</div>' + body;
+      viewer.innerHTML = '<div class="breadcrumb">' + badge + escapeHtml(path) + '</div>' + actions + body;
+      const es = document.getElementById('edit-structured');
+      if (es) es.addEventListener('click', () => openEditor('structured'));
+      const er = document.getElementById('edit-raw');
+      if (er) er.addEventListener('click', () => openEditor('raw'));
     } catch (err) {
       viewer.innerHTML = '<div class="breadcrumb">' + escapeHtml(path) + '</div>'
         + '<pre>Failed: ' + escapeHtml(err.message) + '</pre>';
     }
+  }
+
+  // ── Editor (V2) ───────────────────────────────────────────────────────────
+  // Top-level scalar frontmatter lines → editable cards. Nested/indented lines
+  // are left to the server's frontmatter merge, which preserves them.
+  function parseScalars(content) {
+    const m = (content || '').match(/^---\\r?\\n([\\s\\S]*?)\\r?\\n---/);
+    if (!m) return [];
+    const out = [];
+    m[1].split('\\n').forEach((line) => {
+      if (/^\\s/.test(line)) return;
+      const mm = line.match(/^([A-Za-z0-9_-]+):\\s?(.*)$/);
+      if (mm) out.push({ key: mm[1], value: mm[2] || '' });
+    });
+    return out;
+  }
+
+  function crumb(path) {
+    return '<div class="breadcrumb">' + escapeHtml(path) + '</div>';
+  }
+
+  function openEditor(mode) {
+    editing = true;
+    editMode = mode;
+    if (mode === 'structured') { editFields = parseScalars(currentContent); renderStructuredEditor(); }
+    else renderRawEditor();
+  }
+
+  function editorChrome(inner) {
+    return crumb(selectedPath)
+      + '<div id="editor-msg"></div>'
+      + inner
+      + '<div class="actions">'
+      + '<button class="edit-btn" id="ed-save">Save</button>'
+      + '<button class="ghost-btn" id="ed-cancel">Cancel</button>'
+      + '</div>';
+  }
+
+  function wireSaveCancel(onSave) {
+    document.getElementById('ed-save').addEventListener('click', onSave);
+    document.getElementById('ed-cancel').addEventListener('click', () => showFile(selectedPath));
+  }
+
+  function cardHtml(f, idx) {
+    return '<div class="fm-card">'
+      + '<input class="k" data-i="' + idx + '" value="' + escapeHtml(f.key) + '">'
+      + '<input class="v" data-key="' + escapeHtml(f.key) + '" data-i="' + idx + '" value="' + escapeHtml(f.value) + '">'
+      + '<button class="ghost-btn rm" data-i="' + idx + '">✕</button>'
+      + '</div>';
+  }
+
+  function renderStructuredEditor() {
+    const cards = '<div id="fm-cards">' + editFields.map(cardHtml).join('') + '</div>'
+      + '<button class="ghost-btn" id="ed-add">+ Add field</button>'
+      + '<div class="editor-hint">Edits frontmatter fields; the body and any nested fields are preserved.</div>';
+    viewer.innerHTML = editorChrome(cards);
+    bindCardInputs();
+    document.getElementById('ed-add').addEventListener('click', () => {
+      editFields.push({ key: '', value: '' });
+      renderStructuredEditor();
+    });
+    wireSaveCancel(saveStructured);
+  }
+
+  function bindCardInputs() {
+    viewer.querySelectorAll('.fm-card input.k').forEach((el) => {
+      el.addEventListener('input', () => { editFields[+el.dataset.i].key = el.value; });
+    });
+    viewer.querySelectorAll('.fm-card input.v').forEach((el) => {
+      el.addEventListener('input', () => { editFields[+el.dataset.i].value = el.value; });
+    });
+    viewer.querySelectorAll('.fm-card .rm').forEach((el) => {
+      el.addEventListener('click', () => { editFields.splice(+el.dataset.i, 1); renderStructuredEditor(); });
+    });
+  }
+
+  function renderRawEditor() {
+    viewer.innerHTML = editorChrome('<textarea class="raw-edit" id="raw-edit"></textarea>');
+    document.getElementById('raw-edit').value = currentContent || '';
+    wireSaveCancel(saveRaw);
+  }
+
+  function saveStructured() {
+    const fields = {};
+    editFields.forEach((f) => { if (f.key.trim()) fields[f.key.trim()] = f.value; });
+    const payload = { path: selectedPath, fields };
+    if (currentHash) payload.baseHash = currentHash;
+    doWrite('POST', '/vault/frontmatter', payload);
+  }
+
+  function saveRaw() {
+    const content = document.getElementById('raw-edit').value;
+    const payload = { path: selectedPath, content };
+    if (currentHash) payload.baseHash = currentHash;
+    doWrite('PUT', '/vault/file', payload);
+  }
+
+  async function doWrite(method, url, payload) {
+    const msg = document.getElementById('editor-msg');
+    const saveBtn = document.getElementById('ed-save');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) { promptAuth('Token rejected.'); return; }
+      if (res.ok) { editing = false; await showFile(selectedPath); await loadTree(); return; }
+      let body = {};
+      try { body = await res.json(); } catch (e) {}
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; }
+      if (res.status === 409) {
+        msg.innerHTML = '<div class="editor-conflict">'
+          + '<span>This file changed since you opened it. Reload to get the latest, then re-apply your edit.</span>'
+          + '<button class="edit-btn" id="ed-reload">Reload</button></div>';
+        document.getElementById('ed-reload').addEventListener('click', reloadEditor);
+        return;
+      }
+      if (res.status === 422 && body.issues) {
+        msg.innerHTML = '<div class="editor-issues">' + body.issues.map((i) =>
+          '<div><strong>' + escapeHtml(i.field) + '</strong>: ' + escapeHtml(i.message) + '</div>').join('') + '</div>';
+        body.issues.forEach((i) => {
+          const el = viewer.querySelector('input.v[data-key="' + i.field + '"]');
+          if (el) el.classList.add('bad');
+        });
+        return;
+      }
+      msg.innerHTML = '<div class="editor-issues">' + escapeHtml(body.error || ('error ' + res.status)) + '</div>';
+    } catch (e) {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; }
+      msg.innerHTML = '<div class="editor-issues">' + escapeHtml(e.message) + '</div>';
+    }
+  }
+
+  // Re-fetch the file (fresh content + hash) then re-open the same editor mode.
+  async function reloadEditor() {
+    try {
+      const res = await fetch('/vault/file?path=' + encodeURIComponent(selectedPath), { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      currentContent = data.content !== undefined ? data.content : '';
+      currentHash = data.hash || null;
+      openEditor(editMode);
+    } catch (e) { /* ignore */ }
   }
 
   async function runSearch(q) {
@@ -545,10 +731,18 @@ const UI_HTML = `<!doctype html>
     });
   }
 
+  async function checkWritable() {
+    try {
+      const res = await fetch('/health');
+      if (res.ok) { const h = await res.json(); writable = !!h.writable; }
+    } catch (e) { /* default read-only */ }
+  }
+
   (async () => {
     const ok = await checkConnection();
     if (!ok) return;
     if (!token) { promptAuth(); return; }
+    await checkWritable();
     await loadTree();
     startLivePolling();
   })();

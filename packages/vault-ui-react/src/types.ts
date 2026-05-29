@@ -33,4 +33,30 @@ export interface VaultFileResponse {
   path?: string;
   content?: string;
   mimeType?: string;
+  /** Scheme-tagged content hash ("sha256:…"); used as baseHash for a write. */
+  hash?: string | null;
+}
+
+export interface HealthResponse {
+  ok?: boolean;
+  writable?: boolean;
+  runtime?: string;
+  vault?: string;
+}
+
+export interface WriteResponse {
+  path: string;
+  hash: string;
+  bytesWritten?: number;
+}
+
+/**
+ * Body of a failed write. Matches the server's wire shape exactly
+ * (VaultWriteError.toJSON → `{ error: <code>, ...details }`): `error` is the
+ * WriteErrorCode, `issues` accompanies a 422, `currentHash` a 409.
+ */
+export interface WriteErrorBody {
+  error: string;
+  issues?: Array<{ field: string; message: string }>;
+  currentHash?: string | null;
 }

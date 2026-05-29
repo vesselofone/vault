@@ -52,7 +52,7 @@ Goal: a self-hoster gets a usable browser UI without standing up their own React
 
 > Deferred: the embedded UI and the React component are two implementations today (the embedded one stays vanilla for the zero-dependency Docker case). Collapsing them to "one UI codebase, two hosts" — serving the React bundle at `GET /` — is a future cleanup, not required for V1.1.
 
-## V2 — Editable identity
+## V2 — Editable identity *(shipped; manual verification pending)*
 
 Goal: the same user who can see their agent's files can change them, with guardrails. Editing is the *editable* pillar of the thesis, and it is the substrate every later write feature builds on — so V2 is built **collaboration-aware** (see V2.5): the write path is designed so comments and agent-feedback drop in later with no rework.
 

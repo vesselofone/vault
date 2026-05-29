@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
@@ -172,6 +172,16 @@ describe('createHttpServer — embedded UI', () => {
     // All 7 types should be addressable by the settings UI.
     for (const t of ['memory', 'skill', 'session', 'canvas', 'cron', 'config', 'other']) {
       expect(body).toContain(`'${t}'`);
+    }
+  });
+
+  it('embedded UI includes the editor hooks (V2)', async () => {
+    const res = await fetch(`${baseUrl}/`);
+    const body = await res.text();
+    // Edit affordance gated on /health.writable, both editor modes, both save
+    // endpoints, the conflict/validation handling, and poll-suspension.
+    for (const hook of ['checkWritable', 'edit-structured', 'edit-raw', 'raw-edit', 'PUT', '/vault/frontmatter', 'baseHash', 'editor-conflict', 'editor-issues']) {
+      expect(body).toContain(hook);
     }
   });
 
@@ -538,6 +548,70 @@ describe('createHttpServer — write surface (read-only default)', () => {
   it('GET /health reports writable:false', async () => {
     const res = await fetch(`${baseUrl}/health`);
     expect((await res.json() as { writable: boolean }).writable).toBe(false);
+  });
+});
+
+describe('createHttpServer — audit readable on a read-only server', () => {
+  let workspaceDir: string;
+  let stateDir: string;
+  let prevStateDir: string | undefined;
+
+  beforeEach(() => {
+    workspaceDir = makeWorkspace();
+    stateDir = mkdtempSync(path.join(os.tmpdir(), 'vault-state-'));
+    prevStateDir = process.env['VAULT_STATE_DIR'];
+    process.env['VAULT_STATE_DIR'] = stateDir;
+  });
+
+  afterEach(() => {
+    rmSync(workspaceDir, { recursive: true, force: true });
+    rmSync(stateDir, { recursive: true, force: true });
+    if (prevStateDir === undefined) delete process.env['VAULT_STATE_DIR'];
+    else process.env['VAULT_STATE_DIR'] = prevStateDir;
+  });
+
+  it('a read-only server still serves a trail written in a prior writable session', async () => {
+    // Session 1: writable — produce an audit entry, then shut down.
+    const w = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw', writable: true, staleMs: 0 },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    const wUrl = `http://127.0.0.1:${await listenOnRandomPort(w)}`;
+    await fetch(`${wUrl}/vault/file`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'memory/NOTES.md', content: '---\ntype: memory\ndescription: n\n---\nx\n' }),
+    });
+    await closeServer(w);
+
+    // Session 2: read-only (same agentId + VAULT_STATE_DIR) — the trail is visible.
+    const ro = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    const roUrl = `http://127.0.0.1:${await listenOnRandomPort(ro)}`;
+    const res = await fetch(`${roUrl}/vault/audit`, { headers: { Authorization: `Bearer ${TEST_TOKEN}` } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { entries: Array<{ path: string }>; tampered: boolean };
+    expect(body.tampered).toBe(false);
+    expect(body.entries.some(e => e.path === 'memory/NOTES.md')).toBe(true);
+    await closeServer(ro);
+  });
+
+  it('a read-only server with no prior log returns an empty trail and creates nothing', async () => {
+    const ro = createHttpServer(
+      { agentId: 'fresh-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    const roUrl = `http://127.0.0.1:${await listenOnRandomPort(ro)}`;
+    const res = await fetch(`${roUrl}/vault/audit`, { headers: { Authorization: `Bearer ${TEST_TOKEN}` } });
+    const body = (await res.json()) as { entries: unknown[]; tampered: boolean };
+    expect(body.entries).toEqual([]);
+    expect(body.tampered).toBe(false);
+    // No audit dir/key created by a pure read.
+    expect(existsSync(path.join(stateDir, 'fresh-agent', 'audit.log'))).toBe(false);
+    expect(existsSync(path.join(stateDir, 'fresh-agent', 'audit.key'))).toBe(false);
+    await closeServer(ro);
   });
 });
 
