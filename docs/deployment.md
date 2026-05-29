@@ -99,7 +99,7 @@ Whatever you pick: vault speaks HTTP, your reverse-proxy / tunnel terminates TLS
 
 ## Three product patterns
 
-The deployment shape above is *how* you run vault. The patterns below are *who* hosts it and how Vessel fits in.
+The deployment shape above is *how* you run vault. The patterns below are *who* hosts it and how Vessel fits in. For these patterns framed as end-to-end user journeys (with what works today vs. what's coming), see [getting-started.md](getting-started.md).
 
 ### Pattern A — Vessel hosted
 

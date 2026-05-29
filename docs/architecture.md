@@ -37,9 +37,38 @@ This document describes how vault is built today and the contracts that make it 
 Two npm packages, one binary:
 
 - `@vessel/vault-index` — pure-Node library. Adapters, frontmatter parser, FTS5 wrapper, type classifier. Zero network, zero MCP, zero HTTP. Can be embedded in any host that wants the indexing without the server.
-- `@vessel/vault-mcp` — depends on `@vessel/vault-index`. Adds the MCP stdio server, the HTTP REST server, the CLI (`vessel-mcp serve …`), and (V1.1) the embedded UI.
+- `@vessel/vault-mcp` — depends on `@vessel/vault-index`. Adds the MCP stdio server, the HTTP REST server, the CLI (`vault serve …`), and (V1.1) the embedded UI.
 
 The Docker image (`ghcr.io/vesselofone/vault`) wraps `@vessel/vault-mcp` on Node 22 LTS Linux with `better-sqlite3` precompiled. Self-hosters who don't want Docker can `npx @vessel/vault-mcp serve …` directly.
+
+## Distribution and consumption model
+
+Vault is a **sidecar you run, not a library you link into your application**. Your code does not import vault — it talks to a vault *process* over a wire protocol. This is what keeps vault language-agnostic: the only thing that has to be Node is vault itself.
+
+There are two distinct surfaces, and they are easy to conflate:
+
+| Surface | What it is | Who uses it | Language |
+|---|---|---|---|
+| **Wire protocols** — MCP (stdio) + HTTP REST (`:18791`) | What you talk *to* | Agents, UIs, dashboards, any client | **Any** |
+| **npm packages** — `@vessel/vault-index`, `@vessel/vault-mcp` | What you *obtain and run* (or, rarely, embed) | Node hosts | Node/TS only |
+
+How each consumer reaches it:
+
+- **Run it as a process** — `docker run … ghcr.io/vesselofone/vault` (HTTP sidecar) or `npx @vessel/vault-mcp serve …`. This is the dominant path. Nothing is installed into the consumer's codebase.
+- **Let an MCP client spawn it** — Claude Desktop, Cursor, or any MCP client launches `npx @vessel/vault-mcp serve` on demand over stdio. No long-lived server, no auth (process-local).
+- **`npm install` the library** — only when a **Node** host wants the indexer embedded in-process without a server (`@vessel/vault-index`). This is the exception, not the rule.
+
+**Other languages (e.g. Python)** install nothing Node-related. They run vault via Docker and call the HTTP REST API like any service:
+
+```python
+import requests
+r = requests.get("http://localhost:18791/vault/tree",
+                 headers={"Authorization": f"Bearer {token}"})
+```
+
+…or, if the client speaks MCP, spawn `npx @vessel/vault-mcp serve` as a subprocess.
+
+**One asymmetry to know:** the *consumer* surface is polyglot, but **runtime adapters are TypeScript-only**. Consuming vault works from any language; teaching vault about a new runtime's on-disk layout means contributing a `RuntimeAdapter` (see [Adapter contract](#adapter-contract)) to `@vessel/vault-index` in TypeScript.
 
 ## Transports
 
@@ -148,6 +177,17 @@ Tokens are compared in constant time. There is no token rotation in V1 — resta
 - **Audit log on every write (V2+).** Tampering with the audit log is detected on next read (HMAC chain).
 - **No agent-level data leaves the host without the user enabling relay or export.**
 
+### Bundle-import threat model *(V3+)*
+
+`.agent` import is the one surface where vault ingests data authored by someone other than the workspace owner — drag-and-drop into the UI, `POST /vault/import`, or a bundle pulled from Vessel-hosted storage. A bundle is a zip from an untrusted source and is treated as hostile until proven safe. The import path must, in order:
+
+1. **Cap before reading.** Reject bundles over a size ceiling; cap entry count and total uncompressed size to defuse decompression bombs (zip bombs). Enforce the uncompressed limit *during* extraction, not after.
+2. **Reject unsafe entries.** No absolute paths, no `..` traversal, no symlinks, no entries resolving outside the staging directory (zip-slip). No device/special files.
+3. **Validate the manifest.** `manifest.json` must parse and conform to `agent-schema-v1`; the declared content list must match the actual entries; sha256 hashes must verify.
+4. **Stage, then promote.** Extract into an isolated staging directory, run validation (and, on the Vessel-hosted side, virus scanning) there, and only promote files into the workspace once every check passes. A failed import leaves the workspace untouched.
+
+The same model applies on both sides of the [capture → portability → hosted storage](vision.md#the-vessel-vault-service) arc: the open-source sidecar validates on `import`, and the Vessel-hosted layer additionally virus-scans on upload — a stored bundle is never trusted just because it is stored.
+
 ## Failure modes and observability
 
 - **Sidecar fails to start**: non-fatal to the agent runtime by design. Vault should never block the agent.
@@ -176,3 +216,16 @@ To keep vault's scope tight, three things stay on the consumer side:
 - The `vesselofone.com/vault` multi-agent console and the `relay.vesselofone.com` WebSocket server (V5).
 
 The contract between the two repos is the HTTP REST surface plus the React npm package. If vault changes either, the Vessel monorepo upgrades; nothing about vessel's internals leaks back into vault.
+
+## Vault and Vessel: one-directional coupling
+
+Vessel is the first consumer of vault and integrates with it tightly. The coupling points **one way**, and keeping it that way is a hard design rule:
+
+> **Vessel depends on vault. Vault never depends on Vessel.**
+
+- Vessel may build as much as it wants on vault's stable contract (the HTTP REST surface, the npm package, the `.agent` format). That is encouraged — it is how the open primitive gets proven in production.
+- Vault, run by itself, must deliver its entire value with Vessel switched off: no account, no Vessel API, no outbound calls. The test for any change is simple — *does the standalone sidecar still work with Vessel absent?* If a change makes the answer "no," it does not belong in this repo.
+
+**Moving toward Vessel is a user option, not a dependency.** Vault can hand off to Vessel — `vault backup --to vessel`, `vault register`, or an `.agent` bundle imported into a vessel — but only when the user explicitly invokes it, against a configurable endpoint, and never as a precondition for the sidecar to function. The same open `.agent` format powers the path *into* Vessel and the path back *out*, so the two ramps are symmetric: a self-hoster can migrate into Vessel hosting later, connect a self-hosted vault to Vessel's console without moving it, or export back out at any time.
+
+Anything Vessel-specific — authenticating to the Vessel API, the hosted console, hosted storage, registration — lives behind opt-in flags or in the Vessel monorepo, as enumerated above. This is what lets Vessel be deeply vault-powered while vault stays a standalone, removable, runtime-agnostic tool.
