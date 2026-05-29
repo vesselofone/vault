@@ -133,24 +133,54 @@ Cross-runtime round-trips have no byte-identity guarantee. The translator may re
 
 ### OpenClaw → vault-schema-v1
 
-| OpenClaw path | Vault path | Type |
+The OpenClawAdapter exposes file paths relative to the workspace root (typically `~/.openclaw/`). Paths are not rewritten — the classifier recognizes both the current OpenClaw layout and the older root-files convention.
+
+**Current OpenClaw layout** (verified against a live vessel, 2026-05-29):
+
+| Vault path | Type | Notes |
 |---|---|---|
-| `~/.openclaw/workspace/<id>/SOUL.md` | `memory/SOUL.md` | `memory` |
-| `~/.openclaw/workspace/<id>/AGENTS.md` | `memory/AGENTS.md` | `memory` |
-| `~/.openclaw/workspace/<id>/skills/<name>/SKILL.md` | `skills/<name>/SKILL.md` | `skill` |
-| `~/.openclaw/workspace/<id>/.openclaw/workspace-state.json` | `config/workspace-state.json` | `config` |
-| `~/.openclaw/workspace/<id>/sessions/2026-05.jsonl` | `sessions/2026-05.jsonl` | `session` |
+| `canvas/<file>` | `canvas` | Agent-generated artifacts |
+| `identity/<file>` | `memory` | Agent identity files |
+| `memory/<file>` | `memory` | Working memory store (SQLite or files) |
+| `openclaw.json` | `config` | Root runtime config |
+| `privacy/<file>` | `config` | PII rules and similar |
+| `tasks/runs.<ext>` | `session` | Task execution history |
+| `tasks/scheduled/<file>` | `cron` | Scheduled task definitions |
+| `logs/<file>` | `other` | Operational logs (not identity) |
+| `update-check.json`, other unknown root JSON | `other` | System metadata |
+
+**Older OpenClaw convention** (still recognized — common in legacy workspaces and Skill Packs):
+
+| Vault path | Type |
+|---|---|
+| `SOUL.md`, `AGENTS.md`, `IDENTITY.md`, `USER.md`, `HEARTBEAT.md`, `BOOTSTRAP.md`, `TOOLS.md` | `memory` |
+| `bank/<file>` | `memory` |
+| `skills/<name>/SKILL.md` + siblings | `skill` |
+| `sessions/<file>` | `session` |
+| `cron/<file>`, `schedules/<file>` | `cron` |
+| `.openclaw/<file>`, `config/<file>`, `settings/<file>` | `config` |
 
 ### Hermes → vault-schema-v1
 
-| Hermes path | Vault path | Type |
+The HermesAdapter exposes both real files and a synthetic `db/memories.jsonl` view of the Hermes SQLite `memories` table.
+
+| Hermes source | Vault path | Type |
 |---|---|---|
-| `<hermes-dir>/identity.md` | `memory/IDENTITY.md` | `memory` |
-| Hermes SQLite `memories` table | synthetic `memory/db-memories.jsonl` | `memory` |
-| `<hermes-dir>/skills/<name>/SKILL.md` | `skills/<name>/SKILL.md` | `skill` |
-| `<hermes-dir>/hermes.json` | `config/hermes.json` | `config` |
+| `memory/<file>` | `memory/<file>` | `memory` |
+| Hermes SQLite `memories` table | synthetic `db/memories.jsonl` | `memory` |
+| `skills/<name>/SKILL.md` | `skills/<name>/SKILL.md` | `skill` |
+| `hermes.json` (root) | `hermes.json` | `config` |
+| `.hermes/<file>` | `.hermes/<file>` | `config` |
 
 The synthetic-file pattern (SQLite → JSONL view) is the recommended way to expose non-file state through vault without changing the underlying storage.
+
+### Other recognized root config files
+
+To support multi-runtime hosts (and future runtimes), the following root JSON files are classified as `config` by default:
+
+`openclaw.json`, `hermes.json`, `vessel.json`, `claude.json`, `mcp.json`
+
+A future runtime adding its own root config should add its filename to this list, or use a `config/` subdirectory.
 
 ## Stability commitments
 
