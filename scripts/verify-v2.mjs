@@ -126,6 +126,7 @@ async function main() {
   const toolNames = tools.map(t => t.name);
   assert('tool registered: write_vault_file', toolNames, v => v.includes('write_vault_file'));
   assert('tool registered: validate_vault_file', toolNames, v => v.includes('validate_vault_file'));
+  assert('tool registered: add_frontmatter', toolNames, v => v.includes('add_frontmatter'));
 
   console.log('\n3. Create a new file');
   const created = await call(proc, 'tools/call', {
@@ -180,6 +181,12 @@ async function main() {
   // …and the seeded SOUL.md as valid.
   const vgood = await call(proc, 'tools/call', { name: 'validate_vault_file', arguments: { path: 'memory/SOUL.md' } });
   assert('validate_vault_file passes a valid memory file', structured(vgood), v => v.valid === true);
+
+  console.log('\n9b. add_frontmatter merges into a file');
+  const af = await call(proc, 'tools/call', { name: 'add_frontmatter', arguments: { path: 'memory/SOUL.md', fields: { description: 'merged in' } } });
+  assert('add_frontmatter succeeded', af.result?.isError, v => !v);
+  const afRead = await call(proc, 'tools/call', { name: 'read_vault_file', arguments: { path: 'memory/SOUL.md' } });
+  assert('merged field is present', toolText(afRead), v => v.includes('merged in'));
 
   console.log('\n10. Audit log (tamper-evident, actor-aware)');
   // stdio writes are actor=agent. The log lives under <stateDir>/<agentId>/.

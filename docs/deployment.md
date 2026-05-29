@@ -97,6 +97,26 @@ ngrok http 18791
 
 Whatever you pick: vault speaks HTTP, your reverse-proxy / tunnel terminates TLS. Vault never tries to manage certs itself, and that is by design.
 
+## Enabling writes (V2 — editable identity)
+
+Vault is read-only by default. The write surface (`PUT /vault/file`, `POST /vault/frontmatter`, the `write_vault_file`/`add_frontmatter` MCP tools, and the embedded editor) is off until you opt in. Enabling it is a deliberate **two-part** act — neither half alone is enough:
+
+1. **Mount the workspace read-write** — drop the `:ro` on the volume (use `:rw`).
+2. **Set `VAULT_WRITABLE=true`.**
+
+```bash
+docker run \
+  -p 127.0.0.1:18791:18791 \
+  -v ~/.openclaw:/workspace:rw \
+  -e VAULT_WRITABLE=true \
+  -e VAULT_AUTH_TOKEN=$TOKEN \
+  ghcr.io/vesselofone/vault:v0.1.0
+```
+
+If `VAULT_WRITABLE=true` but the mount is still `:ro`, the write lands an `io_error` with a clear hint (`workspace appears read-only; mount it :rw to enable writes`) — the file is never silently dropped. If `VAULT_WRITABLE` is unset, every write returns `not_writable` (403) before any path resolution, so a read-only deployment leaks nothing.
+
+What stays enforced even with writes on: the `.env*`/`credentials/`/`.openclaw/`/`.hermes/` blocklist, path-traversal rejection, frontmatter validation for identity types, optimistic-concurrency (`baseHash`) conflict detection, and a tamper-evident audit entry per write (`GET /vault/audit`, `~/.vault/<agent-id>/audit.log`). See [getting-started.md](getting-started.md#editing-identity-v2) for the edit journey and curl examples.
+
 ## Three product patterns
 
 The deployment shape above is *how* you run vault. The patterns below are *who* hosts it and how Vessel fits in. For these patterns framed as end-to-end user journeys (with what works today vs. what's coming), see [getting-started.md](getting-started.md).

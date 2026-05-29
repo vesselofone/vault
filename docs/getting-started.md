@@ -101,13 +101,48 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 }
 ```
 
-You get five tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`. No token needed — the transport is process-local.
+You get five read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`. No token needed — the transport is process-local. Adding `--writable` registers three more (`write_vault_file`, `add_frontmatter`, `validate_vault_file`) — see [Editing identity (V2)](#editing-identity-v2).
 
 **On a VPS, reachable remotely:** run the same container, then put a reverse proxy or tunnel in front to terminate TLS — Caddy, nginx, or Cloudflare Tunnel. Copy-pasteable configs for each are in [deployment.md](deployment.md#public-internet-behind-a-tunnel-or-reverse-proxy). Vault speaks plain HTTP by design and never manages its own certs.
 
+### Editing identity (V2)
+
+Vault is read-only until you opt in. Start it `--writable` (and, under Docker, mount the workspace `:rw` — see [deployment.md](deployment.md#enabling-writes-v2--editable-identity)):
+
+```bash
+npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --http-port 18791 --writable
+```
+
+Now the MCP client gains `write_vault_file`, `add_frontmatter`, and `validate_vault_file` alongside the read tools, and the HTTP surface gains write routes. The edit flow is **read the hash, then write it back** so a concurrent change can't be silently clobbered:
+
+```bash
+TOKEN=...  # from the startup banner or ~/.vault/<agent-id>/token
+
+# 1. Read the file; note its scheme-tagged hash.
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:18791/vault/file?path=memory/SOUL.md"
+# → {"path":"memory/SOUL.md","mimeType":"text/markdown","content":"...","hash":"sha256:abc…"}
+
+# 2. Write it back, pinning baseHash. A 409 means it changed underneath you — re-read and retry.
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"path":"memory/SOUL.md","content":"---\ntype: memory\ndescription: who I am\n---\nI help with X.\n","baseHash":"sha256:abc…","reason":"tighten identity"}' \
+  "http://localhost:18791/vault/file"
+# → {"path":"memory/SOUL.md","hash":"sha256:def…","bytesWritten":52}
+
+# Merge just a few frontmatter fields without rewriting the whole file:
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"path":"memory/SOUL.md","fields":{"description":"updated"}}' \
+  "http://localhost:18791/vault/frontmatter"
+
+# 3. Every write is recorded in a tamper-evident audit log.
+curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:18791/vault/audit"
+# → {"entries":[{"seq":1,"actor":"human","path":"memory/SOUL.md","beforeHash":...,"afterHash":...,...}],"tampered":false,"tamperedAt":null}
+```
+
+Guardrails apply on every write: secrets/control dirs are blocked, path traversal is rejected, identity files (`memory`/`skill`/`cron`) must satisfy their frontmatter contract (a bad write returns `422` naming the offending field), and tampering with `~/.vault/<agent-id>/audit.log` is detected on the next `GET /vault/audit` (`tampered: true`).
+
 ### Coming
 
-- **Edit and validate** files over MCP/HTTP, with an audit log. *(V2)*
 - **Export / import** the `.agent` bundle from the CLI and UI. *(V3)*
 - **Git workspace integration** — commit/push from the settings panel, git status in the UI. *(V3.5b)*
 - **Register with Vessel** — expose your self-hosted vault publicly and see it in the Vessel console alongside hosted vessels ([Pattern B](deployment.md#pattern-b--self-hosted-registered-with-vessel)). *(V5)*
