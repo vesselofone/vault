@@ -42,14 +42,15 @@ Goal: any user can see the files that shape their agent's behavior, in human ter
 - A developer self-hosting OpenClaw can run `docker run … ghcr.io/vesselofone/vault:vX.Y.Z` and curl `/vault/tree` with a bearer token.
 - An MCP client (Claude Desktop, Cursor) can register vault as a tool source and call all five tools.
 
-## V1.1 — Embedded UI and React package
+## V1.1 — Embedded UI and React component *(shipped)*
 
-Goal: a self-hoster gets a usable browser UI without standing up their own React app.
+Goal: a self-hoster gets a usable browser UI without standing up their own React app, and a React host can embed the same view with one component.
 
-- Static React bundle served by the same Node process at `GET /`. Same-origin, no CORS dance.
-- React component published as `@vessel/vault-ui-react`. Single prop API: `<VaultCard endpoint="…" token="…" />`. No Vessel-monorepo dependencies, no hard-coded brand colors.
-- The Vessel monorepo's `VaultCard.tsx` is replaced by an import from `@vessel/vault-ui-react`.
-- Both surfaces (embedded UI and Vessel Studio) consume the same component. There is one UI codebase, two hosts.
+- **Embedded UI** — a dependency-free HTML/JS file browser served by the same Node process at `GET /`, `/index.html`, and `/vault/ui`. Same-origin, no CORS dance, no build step. Type-grouped tree, full-text search, file viewer, settings panel with a type filter, and live updates as the agent works.
+- **React component** — `@vessel/vault-ui-react`, published separately. Single prop API: `<VaultCard endpoint="…" token="…" pollMs? />`. No Vessel-monorepo dependencies, no hard-coded brand colors (themeable via CSS variables). Ships a lower-level `createVaultClient` for data-only use.
+- The Vessel monorepo's `VaultCard.tsx` is replaced by an import from `@vessel/vault-ui-react` *(Vessel-side task, out of this repo)*.
+
+> Deferred: the embedded UI and the React component are two implementations today (the embedded one stays vanilla for the zero-dependency Docker case). Collapsing them to "one UI codebase, two hosts" — serving the React bundle at `GET /` — is a future cleanup, not required for V1.1.
 
 ## V2 — Editable identity
 

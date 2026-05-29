@@ -43,6 +43,11 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      - name: Publish @vessel/vault-ui-react
+        run: npm publish -w packages/vault-ui-react
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
   docker:
     name: build + push image
     runs-on: ubuntu-latest
