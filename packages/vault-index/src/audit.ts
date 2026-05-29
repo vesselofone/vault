@@ -64,6 +64,10 @@ function bodyOf(e: AuditBody): AuditBody {
  * Mirrors auth.ts's token persistence.
  */
 export function loadOrCreateKey(auditDir: string): Buffer {
+  // VAULT_AUDIT_KEY is taken as raw UTF-8 bytes — any opaque string works and is
+  // stable per deployment. Note it is NOT hex-decoded (unlike the persisted
+  // audit.key file), so setting it to a hex string uses the bytes of that string,
+  // not the decoded value. That's fine; just don't expect it to equal a file key.
   const fromEnv = process.env['VAULT_AUDIT_KEY'];
   if (fromEnv) return Buffer.from(fromEnv, 'utf8');
 
@@ -83,6 +87,10 @@ export class AuditLog {
   private readonly logPath: string;
   private readonly providedKey: Buffer | undefined;
   private keyCache: Buffer | null = null;
+  // Cached after the first read so subsequent appends are O(1) — this instance
+  // is the sole appender (one process owns the log), so the in-memory tail stays
+  // authoritative. Reset to null only if we ever needed to re-read externally.
+  private tailCache: { lastSeq: number; lastChainHmac: string } | null = null;
 
   // providedKey overrides the persisted key (used in tests / explicit config).
   // When omitted, the key is loaded/created lazily on first append or read, so a
@@ -105,8 +113,19 @@ export class AuditLog {
       .digest('hex');
   }
 
-  // Last seq + chainHmac on disk, for chaining the next entry.
+  // Last seq + chainHmac for chaining the next entry. Read from disk once (O(n)),
+  // then cached; append() updates the cache so steady-state appends are O(1).
   private tail(): { lastSeq: number; lastChainHmac: string } {
+    if (this.tailCache) return this.tailCache;
+    this.tailCache = this.scanTailFromDisk();
+    return this.tailCache;
+  }
+
+  // Find the LAST PARSEABLE entry, scanning from the end. Carrying forward its
+  // seq (rather than resetting to genesis on a corrupt trailing line) keeps
+  // numbering collision-free; read() still surfaces the corrupt line via
+  // tamperedAt. An empty/missing log starts at genesis.
+  private scanTailFromDisk(): { lastSeq: number; lastChainHmac: string } {
     let raw: string;
     try {
       raw = fs.readFileSync(this.logPath, 'utf8');
@@ -114,16 +133,15 @@ export class AuditLog {
       return { lastSeq: 0, lastChainHmac: GENESIS };
     }
     const lines = raw.split('\n').filter(l => l.trim());
-    const last = lines[lines.length - 1];
-    if (!last) return { lastSeq: 0, lastChainHmac: GENESIS };
-    try {
-      const e = JSON.parse(last) as AuditEntry;
-      return { lastSeq: e.seq, lastChainHmac: e.chainHmac };
-    } catch {
-      // Unparseable tail — start a fresh link from genesis; read() will still
-      // surface the corruption via tamperedAt.
-      return { lastSeq: 0, lastChainHmac: GENESIS };
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const e = JSON.parse(lines[i]!) as AuditEntry;
+        return { lastSeq: e.seq, lastChainHmac: e.chainHmac };
+      } catch {
+        // skip a corrupt line and keep scanning backward for the last good one
+      }
     }
+    return { lastSeq: 0, lastChainHmac: GENESIS };
   }
 
   append(input: AuditAppendInput): AuditEntry {
@@ -140,7 +158,11 @@ export class AuditLog {
     };
     const chainHmac = this.hmac(lastChainHmac, body);
     const entry: AuditEntry = { ...body, prevChainHmac: lastChainHmac, chainHmac };
+    // `mode` applies only when this call creates the file; the first append makes
+    // it 0600, later appends inherit it.
     fs.appendFileSync(this.logPath, JSON.stringify(entry) + '\n', { mode: 0o600 });
+    // Advance the cached tail so the next append is O(1).
+    this.tailCache = { lastSeq: entry.seq, lastChainHmac: entry.chainHmac };
     return entry;
   }
 

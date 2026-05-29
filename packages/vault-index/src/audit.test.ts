@@ -83,6 +83,18 @@ describe('AuditLog append + read', () => {
     expect(new AuditLog(dir, KEY).read()).toEqual({ entries: [], tamperedAt: null });
   });
 
+  it('carries seq forward past a corrupt trailing line (no seq collision)', () => {
+    const log = new AuditLog(dir, KEY);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    // A corrupt line lands at the tail.
+    fs.appendFileSync(path.join(dir, 'audit.log'), 'NOT JSON\n');
+    // A fresh instance (cold cache → scans disk) must continue from seq 2, not reset.
+    const next = new AuditLog(dir, KEY).append({ actor: 'agent', path: 'c', beforeHash: null, afterHash: 'h3' });
+    expect(next.seq).toBe(3);
+    expect(next.prevChainHmac).not.toBe('vault-audit-genesis-v1'); // chained, not re-rooted
+  });
+
   it('honors a read limit while still detecting tamper over the full log', () => {
     const log = new AuditLog(dir, KEY);
     for (let i = 0; i < 5; i++) log.append({ actor: 'agent', path: `f${i}`, beforeHash: null, afterHash: `h${i}` });
