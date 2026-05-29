@@ -439,9 +439,12 @@ describe('MCP write_vault_file', () => {
   it('writes when writable and returns a hash; rejects a stale baseHash with precondition_failed', async () => {
     const mcp = await connectMcp({ agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw', writable: true });
 
+    // `notes/*` is an `other`-type path → no frontmatter contract, so this case
+    // stays focused on the hash/concurrency behavior (validation is covered in
+    // vault-index's writer.test.ts).
     const first = (await mcp.client.callTool({
       name: 'write_vault_file',
-      arguments: { path: 'memory/NOTES.md', content: 'v1\n' },
+      arguments: { path: 'notes/a.md', content: 'v1\n' },
     })) as ToolResult;
     expect(first.isError).toBeFalsy();
     const v1Hash = first.structuredContent?.['hash'] as string;
@@ -450,13 +453,13 @@ describe('MCP write_vault_file', () => {
     // Change it underneath using the valid v1 hash.
     await mcp.client.callTool({
       name: 'write_vault_file',
-      arguments: { path: 'memory/NOTES.md', content: 'v2\n', baseHash: v1Hash },
+      arguments: { path: 'notes/a.md', content: 'v2\n', baseHash: v1Hash },
     });
 
     // Retrying with the now-stale v1 hash must be rejected.
     const stale = (await mcp.client.callTool({
       name: 'write_vault_file',
-      arguments: { path: 'memory/NOTES.md', content: 'clobber\n', baseHash: v1Hash },
+      arguments: { path: 'notes/a.md', content: 'clobber\n', baseHash: v1Hash },
     })) as ToolResult;
     expect(stale.isError).toBe(true);
     expect(stale.content?.[0]?.text).toContain('precondition_failed');

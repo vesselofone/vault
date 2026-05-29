@@ -1,24 +1,30 @@
-// Ported from vessel-docs/scripts/vault-index.js — no external YAML dep needed for this subset.
+import yaml from 'js-yaml';
+
+// YAML-backed frontmatter parse/serialize/merge. Backed by js-yaml so nested
+// structures (e.g. metadata.<runtime>.install arrays) parse correctly and
+// unknown fields round-trip — the line-based parser this replaced could neither
+// read nested maps nor preserve them on merge (agent-format rule 5). Exported
+// signatures are unchanged so downstream callers don't move.
+//
+// We use JSON_SCHEMA (not the default) on both load and dump: it covers
+// null/bool/int/float/string + maps + sequences — everything frontmatter needs
+// — while refusing YAML's implicit timestamp type, so an ISO date stays a
+// string instead of silently becoming a Date.
+
+const FENCE = /^---\r?\n([\s\S]*?)\r?\n---/;
 
 export function parseFrontmatter(content: string): Record<string, unknown> {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const match = content.match(FENCE);
   if (!match) return {};
-  const fm: Record<string, unknown> = {};
-  for (const line of match[1]!.split('\n')) {
-    const colon = line.indexOf(':');
-    if (colon === -1) continue;
-    const key = line.slice(0, colon).trim();
-    let raw: unknown = line.slice(colon + 1).trim();
-    if (typeof raw === 'string' && raw.startsWith('[') && raw.endsWith(']')) {
-      raw = raw
-        .slice(1, -1)
-        .split(',')
-        .map(v => v.trim().replace(/^["']|["']$/g, ''))
-        .filter(Boolean);
-    }
-    fm[key] = raw;
+  let data: unknown;
+  try {
+    data = yaml.load(match[1]!, { schema: yaml.JSON_SCHEMA });
+  } catch {
+    return {};
   }
-  return fm;
+  // Only a YAML mapping counts as frontmatter; scalars/sequences are ignored.
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return {};
+  return data as Record<string, unknown>;
 }
 
 export function extractDescription(content: string): string {
@@ -39,7 +45,7 @@ export function extractDescription(content: string): string {
 }
 
 export function mergeFrontmatter(content: string, additions: Record<string, unknown>): string {
-  const hasBlock = /^---\r?\n[\s\S]*?\r?\n---/.test(content);
+  const hasBlock = FENCE.test(content);
   if (!hasBlock) {
     const block = serializeFrontmatter(additions);
     return `${block}\n${content}`;
@@ -47,18 +53,13 @@ export function mergeFrontmatter(content: string, additions: Record<string, unkn
   const existing = parseFrontmatter(content);
   const merged = { ...existing, ...additions };
   const block = serializeFrontmatter(merged);
-  return content.replace(/^---\r?\n[\s\S]*?\r?\n---/, block);
+  // Function replacer so YAML content containing `$&`/`$1` is inserted literally.
+  return content.replace(FENCE, () => block);
 }
 
 function serializeFrontmatter(fm: Record<string, unknown>): string {
-  const lines = ['---'];
-  for (const [k, v] of Object.entries(fm)) {
-    if (Array.isArray(v)) {
-      lines.push(`${k}: [${v.map(i => `"${i}"`).join(', ')}]`);
-    } else {
-      lines.push(`${k}: ${String(v)}`);
-    }
-  }
-  lines.push('---');
-  return lines.join('\n');
+  const body = yaml
+    .dump(fm, { schema: yaml.JSON_SCHEMA, lineWidth: -1, noRefs: true, sortKeys: false })
+    .replace(/\n$/, '');
+  return `---\n${body}\n---`;
 }
