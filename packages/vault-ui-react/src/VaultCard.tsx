@@ -199,7 +199,7 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     if (e instanceof VaultHttpError) {
       if (e.status === 409) { setConflict(true); return; }
       if (e.status === 422 && e.body?.issues) { setIssues(e.body.issues); return; }
-      setSaveError(e.body?.code ? `${e.body.code} (${e.status})` : e.message);
+      setSaveError(e.body?.error ? `${e.body.error} (${e.status})` : e.message);
       return;
     }
     setSaveError((e as Error).message);

@@ -146,6 +146,18 @@ describe('VaultCard', () => {
     await waitFor(() => expect(screen.getByText('description is required', { exact: false })).toBeTruthy());
   });
 
+  it('shows the friendly error code on a non-409/422 failure (e.g. 403)', async () => {
+    vi.stubGlobal('fetch', mockFetch({ writable: true, postStatus: 403, postBody: { error: 'not_writable' } }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('SOUL.md'));
+    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
+    fireEvent.click(screen.getByText('Edit'));
+    fireEvent.click(await screen.findByText('Save'));
+    // Reads body.error (matching the server), not the raw "vault … → 403" message.
+    await waitFor(() => expect(screen.getByText('not_writable (403)')).toBeTruthy());
+  });
+
   it('readOnly prop hides Edit even when the server is writable', async () => {
     vi.stubGlobal('fetch', mockFetch({ writable: true }));
     render(<VaultCard endpoint="http://vault.test" token="t" readOnly />);

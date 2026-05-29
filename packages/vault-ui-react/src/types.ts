@@ -50,9 +50,13 @@ export interface WriteResponse {
   bytesWritten?: number;
 }
 
-/** Body of a failed write — `code` is the WriteErrorCode, `issues` for 422. */
+/**
+ * Body of a failed write. Matches the server's wire shape exactly
+ * (VaultWriteError.toJSON → `{ error: <code>, ...details }`): `error` is the
+ * WriteErrorCode, `issues` accompanies a 422, `currentHash` a 409.
+ */
 export interface WriteErrorBody {
-  code: string;
+  error: string;
   issues?: Array<{ field: string; message: string }>;
   currentHash?: string | null;
 }
