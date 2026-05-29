@@ -96,22 +96,54 @@ Goal: import an agent across runtimes through explicit translators, and watch th
 - `GET /vault/events` (Server-Sent Events) stream emitting create/modify/delete from the workspace as the agent operates. Lets a UI render live what the agent just touched.
 - Audit log (introduced in V2) gains a queryable filter: by file type, by time window, by caller.
 
-## V5 — Hosted multi-agent console and `vault://` URIs
+## V5 — Hosted multi-agent console + `vault://` URIs
 
-Goal: agents become addressable across hosts; users see all their agents in one place.
+Goal: any user can manage one or many agents from one URL, whether the agent runs on a Vessel-managed VM, a self-hosted box, or both. The technical mechanism is *registration*, not a Vessel-built tunnel — vault stays simple, the user supplies a URL.
 
-This phase mostly lives in the Vessel monorepo, not here. Vault's responsibility is to define the contracts that make it possible.
+This phase mostly lives in the Vessel monorepo. Vault's responsibility is to define the contracts.
 
-**Scope (vault repo)**
+### Three product patterns the URL hierarchy serves
 
-- Relay client mode in `vault-mcp`: `vault serve --relay` establishes a WebSocket to a configurable relay host.
+These are documented in detail in [deployment.md](deployment.md). The PRD captures them here so any future doc or code change against them stays coherent.
+
+| Pattern | What the user does | What they get |
+|---|---|---|
+| **A — Vessel hosted** | Provision a vessel on Vessel | `vesselofone.com/vault/<vessel-slug>` |
+| **B — Self-hosted, registered** | Run vault anywhere they expose publicly, register the URL + token with Vessel | `vesselofone.com/vault/<assigned-uuid>` |
+| **C — Pure self-hosted** | Run vault, never tell Vessel | `http://localhost:18791/` or their own domain |
+
+### Canonical URL hierarchy
+
+```
+https://vesselofone.com/vault                  ← logged-in grid of all your vaults
+https://vesselofone.com/vault/<id>             ← one vault (Pattern A vessel-slug or Pattern B UUID)
+https://vesselofone.com/vault/register         ← Pattern B registration form
+https://vesselofone.com/studio/vessels/<slug>  ← existing Studio detail page
+
+http://localhost:18791/                        ← Pattern C embedded UI (and Pattern A/B local fallback)
+https://<your-host>/vault/ui                   ← Pattern C behind a reverse proxy
+```
+
+The **identity primitive** is the `vault-id`. For Pattern A it equals the vessel slug. For Pattern B it's a UUID generated on registration. Either way it's stable — survives runtime migrations, device moves, anything.
+
+### Scope (vault repo)
+
 - `vault://` URI scheme spec for stable cross-host file addressing.
+- Optional `vault register --vessel <email>` helper that posts a self-described URL + token to `vesselofone.com/api/vault/register` (Pattern B convenience — could also be a copy-paste flow in the Vessel UI).
 
-**Scope (Vessel monorepo, out of this repo)**
+### Scope (Vessel monorepo — out of this repo)
 
-- `relay.vesselofone.com` WebSocket relay server.
-- `connected_vaults` DB model.
-- `/vault` hosted console page rendering managed and relay-connected agents in one grid.
+- `connected_vaults` DB model (id UUID, userId, displayName, vaultUrl, encrypted vaultToken, createdAt).
+- `/vault/register` page (Pattern B URL + token entry form).
+- `/vault` console page (grid of vessels + registered vaults).
+- `/vault/<id>` page (single vault detail, server-side proxy of `/vault/tree`, `/vault/file`, etc.).
+
+### Explicitly not building
+
+- A WebSocket relay. The earlier design used `vault serve --relay` to punch through NAT to a Vessel-controlled relay server. We chose Pattern B's "user-supplied URL" instead because it is cheaper to maintain, lower effort on both sides, and keeps the open-source binary independent of Vessel infrastructure. Self-hosters expose vault their own way (Cloudflare Tunnel, ngrok, their own reverse proxy) and *give us the URL*.
+- Cloudflare-Tunnel-by-default in the vault binary. The user picks their own exposure mechanism. Vault stays focused on being the file-system layer.
+
+The relay rejection is the most important architectural decision in this section: it cuts the V5 server-side complexity by an order of magnitude while preserving the moat (the hosted console + identity portability for self-hosters).
 
 ## Non-goals (all phases)
 

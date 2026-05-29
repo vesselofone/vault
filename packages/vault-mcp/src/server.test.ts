@@ -144,9 +144,20 @@ describe('createHttpServer — embedded UI', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
     const body = await res.text();
-    expect(body).toContain('<title>Vault</title>');
+    expect(body).toContain('<title>Vault');
     expect(body).toContain(VAULT_VERSION);
     expect(body).toContain(SCHEMA_VERSION);
+  });
+
+  it('embedded UI script reads #token= fragment and strips it from the URL', async () => {
+    // Contract test on the script body — the actual DOM behavior depends on
+    // a browser, but we can assert the script contains the fragment-handling
+    // logic so a refactor doesn't silently drop it.
+    const res = await fetch(`${baseUrl}/`);
+    const body = await res.text();
+    expect(body).toContain('token=');
+    expect(body).toContain('history.replaceState');
+    expect(body).toContain('vault_auth_token');
   });
 
   it('serves the same UI at /index.html', async () => {
