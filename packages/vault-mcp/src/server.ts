@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { stateDirForAgent } from './auth.js';
 import {
   VaultIndexer,
   VaultWriter,
@@ -45,6 +46,13 @@ function makeAdapter(config: VaultServerConfig) {
     : new OpenClawAdapter(config.workspaceRoot);
 }
 
+// Writer options shared by both transports. Audit is enabled only when writes
+// are — the log lives next to the agent's token/index under ~/.vault/<agentId>/.
+function writerOptions(config: VaultServerConfig): { writable: boolean; auditDir?: string } {
+  const writable = config.writable ?? false;
+  return writable ? { writable, auditDir: stateDirForAgent(config.agentId) } : { writable };
+}
+
 export function createVaultServer(config: VaultServerConfig): McpServer {
   const adapter = makeAdapter(config);
   const indexer = new VaultIndexer(
@@ -55,7 +63,7 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
 
   // Both transports invoke the same write core (no second source of truth),
   // exactly as they share the indexer.
-  const writer = new VaultWriter(indexer, adapter, { writable: config.writable ?? false });
+  const writer = new VaultWriter(indexer, adapter, writerOptions(config));
 
   const server = new McpServer({
     name: 'vault-mcp',
@@ -333,7 +341,7 @@ export function createHttpServer(
   );
   // Same write core as the stdio transport. HTTP write routes (PUT /vault/file
   // etc.) land in M5; the seam is wired here.
-  const writer = new VaultWriter(indexer, adapter, { writable: config.writable ?? false });
+  const writer = new VaultWriter(indexer, adapter, writerOptions(config));
   void writer; // write routes registered in M5
 
   return http.createServer(async (req, res) => {

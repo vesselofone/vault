@@ -6,12 +6,15 @@ import { VaultWriteError } from './errors.js';
 import { resolveWorkspacePath, isWriteBlocked } from './paths.js';
 import { hashContent, hashesEqual } from './hash.js';
 import { validateVaultFile } from './validate.js';
+import { AuditLog } from './audit.js';
 
 export interface WriterOptions {
   writable: boolean;
   immutablePaths?: readonly string[];
-  // audit/hmac fields are unused until M4; declared now so the seam is stable.
+  // When set, every successful write appends a tamper-evident audit entry under
+  // this dir (HMAC key persisted there, or VAULT_AUDIT_KEY). Omit to disable.
   auditDir?: string;
+  // Overrides the persisted/env HMAC key (mainly for tests).
   hmacKey?: Buffer;
 }
 
@@ -36,18 +39,22 @@ export interface WriteResult {
  * The server files are thin adapters that map errors to status codes.
  *
  * Enforces: writable opt-in, write blocklist, path-traversal safety, optimistic
- * concurrency (conditional writes via baseHash), and index freshness after a
- * write. Schema validation (M3) and audit (M4) hook in here later.
+ * concurrency (conditional writes via baseHash), schema validation, index
+ * freshness, and a tamper-evident audit entry per successful write.
  */
 export class VaultWriter {
   private readonly indexer: VaultIndexer;
   private readonly adapter: RuntimeAdapter;
   private readonly opts: WriterOptions;
+  private readonly audit?: AuditLog;
 
   constructor(indexer: VaultIndexer, adapter: RuntimeAdapter, opts: WriterOptions) {
     this.indexer = indexer;
     this.adapter = adapter;
     this.opts = opts;
+    // The key is loaded/created lazily on first append, so constructing the log
+    // for a read-only or never-written server touches no disk.
+    if (opts.auditDir) this.audit = new AuditLog(opts.auditDir, opts.hmacKey);
   }
 
   async write(relPath: string, content: string, ctx: WriteContext): Promise<WriteResult> {
@@ -74,25 +81,26 @@ export class VaultWriter {
     // reach the resolve step — no separate check needed here.
     const abs = resolveWorkspacePath(this.adapter.workspaceRoot, relPath);
 
-    // 4. Optimistic concurrency. If the caller pinned the hash it edited from,
-    //    the file must still match it. A missing file with a baseHash present
-    //    means it was deleted (or never existed) underneath the editor — also a
-    //    precondition failure. Omitting baseHash = unconditional write/create.
-    if (ctx.baseHash) {
-      let current: Buffer | null;
-      try {
-        current = fs.readFileSync(abs);
-      } catch {
-        current = null;
-      }
-      const currentHash = current ? hashContent(current) : null;
-      if (!currentHash || !hashesEqual(ctx.baseHash, currentHash)) {
-        throw new VaultWriteError(
-          'precondition_failed',
-          'File changed since it was read; re-read and retry.',
-          { currentHash },
-        );
-      }
+    // 4. Read the current bytes once — reused for the precondition check below
+    //    and as the audit beforeHash (null when the file does not yet exist).
+    let current: Buffer | null;
+    try {
+      current = fs.readFileSync(abs);
+    } catch {
+      current = null;
+    }
+    const beforeHash = current ? hashContent(current) : null;
+
+    // Optimistic concurrency. If the caller pinned the hash it edited from, the
+    // file must still match it. A missing file with a baseHash present means it
+    // was deleted (or never existed) underneath the editor — also a precondition
+    // failure. Omitting baseHash = unconditional write/create.
+    if (ctx.baseHash && !hashesEqual(ctx.baseHash, beforeHash ?? '')) {
+      throw new VaultWriteError(
+        'precondition_failed',
+        'File changed since it was read; re-read and retry.',
+        { currentHash: beforeHash },
+      );
     }
 
     // 5. Schema validation (M3). Identity types (memory/skill/cron) must satisfy
@@ -108,7 +116,7 @@ export class VaultWriter {
 
     // 6. Persist. Create parent dirs as needed. EACCES (e.g. a :ro Docker mount)
     //    surfaces as a clear io_error rather than a raw stack trace.
-    //    Note: the read-current-hash (step 4) → writeFileSync sequence has no
+    //    Note: the read-current-bytes (step 4) → writeFileSync sequence has no
     //    await between them, so it's atomic within Node's single-threaded model.
     //    The optimistic-concurrency guarantee depends on keeping it that way —
     //    do NOT introduce an await between the hash check and the write.
@@ -129,9 +137,30 @@ export class VaultWriter {
     //    reflects this write. Cheaper than eager rebuild under write bursts.
     this.indexer.markStale();
 
+    const afterHash = hashContent(buf);
+
+    // 8. Audit (invariant #7). The file is the source of truth, not the log:
+    //    the bytes already landed, so an audit failure is logged loudly but does
+    //    NOT fail the write. A rejected write never reaches here, so it leaves
+    //    no entry. Actor comes from WriteContext (server seam: stdio→agent,
+    //    bearer-HTTP→human); V2.5 can pass a richer actor without touching this.
+    if (this.audit) {
+      try {
+        this.audit.append({
+          actor: ctx.actor,
+          path: relPath,
+          beforeHash,
+          afterHash,
+          ...(ctx.reason !== undefined ? { reason: ctx.reason } : {}),
+        });
+      } catch (err) {
+        console.error(`[vault] audit append failed (write already persisted): ${relPath}`, err);
+      }
+    }
+
     return {
       path: relPath,
-      afterHash: hashContent(buf),
+      afterHash,
       bytesWritten: buf.byteLength,
     };
   }

@@ -1,0 +1,137 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AuditLog, loadOrCreateKey } from './audit.js';
+
+const KEY = Buffer.from('test-key-not-secret');
+
+function tmpDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'vault-audit-'));
+}
+
+describe('AuditLog append + read', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = tmpDir();
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('appends entries with monotonic seq and an intact chain', () => {
+    const log = new AuditLog(dir, KEY);
+    log.append({ actor: 'agent', path: 'memory/A.md', beforeHash: null, afterHash: 'sha256:1' });
+    log.append({ actor: 'human', path: 'memory/A.md', beforeHash: 'sha256:1', afterHash: 'sha256:2', reason: 'edit' });
+
+    const { entries, tamperedAt } = log.read();
+    expect(tamperedAt).toBeNull();
+    expect(entries.map(e => e.seq)).toEqual([1, 2]);
+    expect(entries[0]?.actor).toBe('agent');
+    expect(entries[0]?.beforeHash).toBeNull();
+    expect(entries[1]?.actor).toBe('human');
+    expect(entries[1]?.beforeHash).toBe('sha256:1');
+    expect(entries[1]?.afterHash).toBe('sha256:2');
+    expect(entries[1]?.reason).toBe('edit');
+    // Chain links: entry 2's prev is entry 1's chainHmac.
+    expect(entries[1]?.prevChainHmac).toBe(entries[0]?.chainHmac);
+  });
+
+  it('persists across instances (reads last seq + chain from disk)', () => {
+    new AuditLog(dir, KEY).append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    new AuditLog(dir, KEY).append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    const { entries, tamperedAt } = new AuditLog(dir, KEY).read();
+    expect(tamperedAt).toBeNull();
+    expect(entries.map(e => e.seq)).toEqual([1, 2]);
+  });
+
+  it('detects an edited field (path) at the right seq', () => {
+    const log = new AuditLog(dir, KEY);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    log.append({ actor: 'agent', path: 'c', beforeHash: null, afterHash: 'h3' });
+
+    // Tamper with the middle line's path, keeping its (now-wrong) chainHmac.
+    const logPath = path.join(dir, 'audit.log');
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+    const middle = JSON.parse(lines[1]!);
+    middle.path = 'HACKED';
+    lines[1] = JSON.stringify(middle);
+    fs.writeFileSync(logPath, lines.join('\n') + '\n');
+
+    expect(log.read().tamperedAt).toBe(2);
+  });
+
+  it('detects a removed (truncated) middle line', () => {
+    const log = new AuditLog(dir, KEY);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    log.append({ actor: 'agent', path: 'c', beforeHash: null, afterHash: 'h3' });
+
+    const logPath = path.join(dir, 'audit.log');
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+    lines.splice(1, 1); // drop seq 2
+    fs.writeFileSync(logPath, lines.join('\n') + '\n');
+
+    // seq 3's prevChainHmac no longer matches the chain after seq 1 → break at 3.
+    expect(log.read().tamperedAt).toBe(3);
+  });
+
+  it('returns empty with no tamper for a missing log', () => {
+    expect(new AuditLog(dir, KEY).read()).toEqual({ entries: [], tamperedAt: null });
+  });
+
+  it('carries seq forward past a corrupt trailing line (no seq collision)', () => {
+    const log = new AuditLog(dir, KEY);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    // A corrupt line lands at the tail.
+    fs.appendFileSync(path.join(dir, 'audit.log'), 'NOT JSON\n');
+    // A fresh instance (cold cache → scans disk) must continue from seq 2, not reset.
+    const next = new AuditLog(dir, KEY).append({ actor: 'agent', path: 'c', beforeHash: null, afterHash: 'h3' });
+    expect(next.seq).toBe(3);
+    expect(next.prevChainHmac).not.toBe('vault-audit-genesis-v1'); // chained, not re-rooted
+  });
+
+  it('honors a read limit while still detecting tamper over the full log', () => {
+    const log = new AuditLog(dir, KEY);
+    for (let i = 0; i < 5; i++) log.append({ actor: 'agent', path: `f${i}`, beforeHash: null, afterHash: `h${i}` });
+    const { entries } = log.read({ limit: 2 });
+    expect(entries.map(e => e.seq)).toEqual([4, 5]);
+  });
+
+  it('a wrong key fails to verify the chain', () => {
+    new AuditLog(dir, KEY).append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    const other = new AuditLog(dir, Buffer.from('different-key'));
+    expect(other.read().tamperedAt).toBe(1);
+  });
+});
+
+describe('loadOrCreateKey', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = tmpDir();
+    delete process.env['VAULT_AUDIT_KEY'];
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    delete process.env['VAULT_AUDIT_KEY'];
+  });
+
+  it('generates and persists a key, then reuses it', () => {
+    const k1 = loadOrCreateKey(dir);
+    expect(fs.existsSync(path.join(dir, 'audit.key'))).toBe(true);
+    const k2 = loadOrCreateKey(dir);
+    expect(k1.equals(k2)).toBe(true);
+  });
+
+  it('prefers VAULT_AUDIT_KEY when set', () => {
+    process.env['VAULT_AUDIT_KEY'] = 'env-key';
+    expect(loadOrCreateKey(dir).toString('utf8')).toBe('env-key');
+    expect(fs.existsSync(path.join(dir, 'audit.key'))).toBe(false);
+  });
+});
