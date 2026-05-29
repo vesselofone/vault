@@ -12,7 +12,7 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": ["dist/**/*.js", "dist/**/*.d.ts", "!dist/**/*.test.*", "README.md"],
   "scripts": {
     "build": "tsc -b",
     "clean": "tsc -b --clean && rm -rf dist",

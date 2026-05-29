@@ -17,15 +17,16 @@ COPY packages/vault-index/dist ./packages/vault-index/dist
 COPY packages/vault-mcp/dist ./packages/vault-mcp/dist
 COPY packages/vault-mcp/bin ./packages/vault-mcp/bin
 
-# Default: start MCP server on stdio
-# Override VAULT_WORKSPACE and VAULT_RUNTIME via environment
+# The image serves the HTTP transport + embedded UI on :18791 by default.
+# Everything is driven by env so `docker run -e VAULT_*` needs no command
+# override. Auth: VAULT_AUTH_TOKEN (or OPENCLAW_GATEWAY_TOKEN) — if unset,
+# vault generates a token on first run and prints it to the logs.
 ENV VAULT_RUNTIME=openclaw
 ENV VAULT_WORKSPACE=/workspace
 ENV VAULT_AGENT_ID=agent
+ENV VAULT_HTTP_PORT=18791
 ENV VAULT_BIND=0.0.0.0
 
 EXPOSE 18791
 
-CMD ["node", "packages/vault-mcp/bin/vault.js", "serve", \
-     "--workspace", "/workspace", \
-     "--runtime", "openclaw"]
+CMD ["node", "packages/vault-mcp/bin/vault.js", "serve"]

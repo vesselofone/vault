@@ -1,0 +1,83 @@
+name: Release
+
+# Publishes the npm packages and the Docker image. Dormant until you push a
+# version tag (e.g. `git tag v0.1.0 && git push --tags`) — nothing publishes on
+# normal pushes. Requires repo secret NPM_TOKEN (npm automation token) for the
+# npm step; the Docker step uses the built-in GITHUB_TOKEN.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  npm:
+    name: publish npm packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+      # Publish in dependency order: vault-index before vault-mcp.
+      # publishConfig.access=public is set in each package.json.
+      - name: Publish @vessel/vault-index
+        run: npm publish -w packages/vault-index
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish @vessel/vault-mcp
+        run: npm publish -w packages/vault-mcp
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  docker:
+    name: build + push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      # The Dockerfile COPYs prebuilt dist, so build it here first.
+      - run: npm ci
+      - run: npm run build
+
+      - name: Derive version from tag
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/vesselofone/vault:${{ steps.ver.outputs.version }}
+            ghcr.io/vesselofone/vault:latest
