@@ -8,6 +8,9 @@ const SKIP_FILES = new Set(['.env', '.env.local', '.env.production']);
 export class OpenClawAdapter implements RuntimeAdapter {
   readonly runtimeId = 'openclaw' as const;
   readonly workspaceRoot: string;
+  // OpenClaw control dir + session/run history are runtime-owned: vault reads
+  // them but must never write them (editing history is not a V2 use case).
+  readonly immutablePaths = ['.openclaw', 'tasks/runs'] as const;
 
   constructor(workspaceRoot: string) {
     this.workspaceRoot = path.resolve(workspaceRoot);

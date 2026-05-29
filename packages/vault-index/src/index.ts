@@ -8,7 +8,12 @@ export { OpenClawAdapter } from './adapters/openclaw.js';
 export { HermesAdapter } from './adapters/hermes.js';
 export { VaultFts } from './fts.js';
 export { parseFrontmatter, extractDescription, mergeFrontmatter } from './frontmatter.js';
-export type { VaultEntry, VaultIndex, RuntimeId, FileType } from './types.js';
+export { VaultWriter } from './writer.js';
+export type { WriterOptions, WriteContext, WriteResult } from './writer.js';
+export { VaultWriteError, isVaultWriteError } from './errors.js';
+export type { WriteErrorCode } from './errors.js';
+export { resolveWorkspacePath, isReadBlocked, isWriteBlocked } from './paths.js';
+export type { VaultEntry, VaultIndex, RuntimeId, FileType, RuntimeAdapter, AdapterFile } from './types.js';
 export type { SearchResult } from './fts.js';
 
 const MIME: Record<string, string> = {
@@ -134,6 +139,14 @@ export class VaultIndexer {
   getTree(depth = 0): TreeNode {
     const entries = this.index?.entries ?? [];
     return buildTree(entries, depth);
+  }
+
+  // Invalidate the cache so the next getIndex() rebuilds. Called by VaultWriter
+  // after a successful write to satisfy the freshness invariant (#6) without
+  // eager-rebuilding on every write — a burst of writes pays for one rebuild on
+  // the next read, not N.
+  markStale(): void {
+    this.indexedAt = 0;
   }
 
   dispose(): void {
