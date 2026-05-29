@@ -10,6 +10,7 @@ import {
   OpenClawAdapter,
   HermesAdapter,
   isReadBlocked,
+  validateVaultFile,
 } from '@vessel/vault-index';
 
 export const VAULT_VERSION = '0.1.0';
@@ -195,6 +196,42 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
       return {
         content: [{ type: 'text', text: JSON.stringify({ agentId: idx.agentId, indexedAt: idx.indexedAt, totalFiles: idx.entries.length }) }],
       };
+    }
+  );
+
+  // ── validate_vault_file ───────────────────────────────────────────────────
+  // Read-only: validates the file currently on disk against its type's contract.
+  // No writable opt-in needed — it's a read operation that returns a report.
+  server.registerTool(
+    'validate_vault_file',
+    {
+      description:
+        "Validate a file's frontmatter against its type's contract (read-only). Returns valid plus any offending fields.",
+      inputSchema: { path: z.string().describe('Relative path to the file') },
+      outputSchema: {
+        valid: z.boolean(),
+        type: z.string(),
+        issues: z.array(z.object({ field: z.string(), message: z.string() })),
+      },
+    },
+    async ({ path: filePath }) => {
+      if (isBlocked(filePath)) {
+        return { content: [{ type: 'text', text: 'Access denied.' }], isError: true };
+      }
+      const idx = await indexer.getIndex();
+      const entry = idx.entries.find(e => e.path === filePath);
+      if (!entry) {
+        return { content: [{ type: 'text', text: `File not found: ${filePath}` }], isError: true };
+      }
+      const content = indexer.readText(filePath);
+      if (content === null) {
+        return { content: [{ type: 'text', text: 'Could not read file.' }], isError: true };
+      }
+      const report = validateVaultFile(filePath, content);
+      // Inline literal (not the named ValidationReport) so the type carries the
+      // index signature the SDK's structuredContent expects.
+      const sc = { valid: report.valid, type: report.type, issues: report.issues };
+      return { content: [{ type: 'text', text: JSON.stringify(report) }], structuredContent: sc };
     }
   );
 

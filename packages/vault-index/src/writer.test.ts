@@ -105,6 +105,9 @@ describe('VaultWriter.write', () => {
 describe('VaultWriter conditional writes (optimistic concurrency)', () => {
   let root: string;
 
+  // These tests exercise hashing/concurrency, not frontmatter. They write to
+  // `notes/*` (an `other`-type path) so schema validation — covered separately
+  // below — doesn't enter the picture and obscure what's under test.
   beforeEach(() => {
     root = tmpWorkspace();
   });
@@ -115,40 +118,40 @@ describe('VaultWriter conditional writes (optimistic concurrency)', () => {
 
   it('creates a new file when baseHash is omitted', async () => {
     const { writer, indexer } = makeWriter(root, true);
-    const res = await writer.write('memory/NEW.md', 'fresh', { actor: 'human' });
-    expect(fs.readFileSync(path.join(root, 'memory/NEW.md'), 'utf8')).toBe('fresh');
+    const res = await writer.write('notes/new.md', 'fresh', { actor: 'human' });
+    expect(fs.readFileSync(path.join(root, 'notes/new.md'), 'utf8')).toBe('fresh');
     expect(res.afterHash.startsWith('sha256:')).toBe(true);
     indexer.dispose();
   });
 
   it('succeeds when baseHash matches the current file', async () => {
     const { writer, indexer } = makeWriter(root, true);
-    const first = await writer.write('memory/A.md', 'v1', { actor: 'human' });
-    const second = await writer.write('memory/A.md', 'v2', { actor: 'human', baseHash: first.afterHash });
-    expect(fs.readFileSync(path.join(root, 'memory/A.md'), 'utf8')).toBe('v2');
+    const first = await writer.write('notes/a.md', 'v1', { actor: 'human' });
+    const second = await writer.write('notes/a.md', 'v2', { actor: 'human', baseHash: first.afterHash });
+    expect(fs.readFileSync(path.join(root, 'notes/a.md'), 'utf8')).toBe('v2');
     expect(second.afterHash).not.toBe(first.afterHash);
     indexer.dispose();
   });
 
   it('rejects a stale baseHash with precondition_failed and leaves the file unchanged', async () => {
     const { writer, indexer } = makeWriter(root, true);
-    const first = await writer.write('memory/A.md', 'v1', { actor: 'human' });
+    const first = await writer.write('notes/a.md', 'v1', { actor: 'human' });
     // Someone else writes v2 underneath us.
-    await writer.write('memory/A.md', 'v2', { actor: 'agent', baseHash: first.afterHash });
+    await writer.write('notes/a.md', 'v2', { actor: 'agent', baseHash: first.afterHash });
     // Our edit still pinned the v1 hash → reject.
     await expect(
-      writer.write('memory/A.md', 'clobber', { actor: 'human', baseHash: first.afterHash }),
+      writer.write('notes/a.md', 'clobber', { actor: 'human', baseHash: first.afterHash }),
     ).rejects.toMatchObject({ code: 'precondition_failed' });
-    expect(fs.readFileSync(path.join(root, 'memory/A.md'), 'utf8')).toBe('v2');
+    expect(fs.readFileSync(path.join(root, 'notes/a.md'), 'utf8')).toBe('v2');
     indexer.dispose();
   });
 
   it('surfaces the current hash in the precondition_failed details', async () => {
     const { writer, indexer } = makeWriter(root, true);
-    const first = await writer.write('memory/A.md', 'v1', { actor: 'human' });
-    const current = await writer.write('memory/A.md', 'v2', { actor: 'human', baseHash: first.afterHash });
+    const first = await writer.write('notes/a.md', 'v1', { actor: 'human' });
+    const current = await writer.write('notes/a.md', 'v2', { actor: 'human', baseHash: first.afterHash });
     try {
-      await writer.write('memory/A.md', 'x', { actor: 'human', baseHash: first.afterHash });
+      await writer.write('notes/a.md', 'x', { actor: 'human', baseHash: first.afterHash });
       throw new Error('should have thrown');
     } catch (e) {
       expect((e as { details?: { currentHash?: string } }).details?.currentHash).toBe(current.afterHash);
@@ -159,9 +162,79 @@ describe('VaultWriter conditional writes (optimistic concurrency)', () => {
   it('rejects a baseHash for a file that does not exist', async () => {
     const { writer, indexer } = makeWriter(root, true);
     await expect(
-      writer.write('memory/GONE.md', 'x', { actor: 'human', baseHash: 'sha256:deadbeef' }),
+      writer.write('notes/gone.md', 'x', { actor: 'human', baseHash: 'sha256:deadbeef' }),
     ).rejects.toMatchObject({ code: 'precondition_failed' });
-    expect(fs.existsSync(path.join(root, 'memory/GONE.md'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'notes/gone.md'))).toBe(false);
+    indexer.dispose();
+  });
+});
+
+describe('VaultWriter schema validation (M3)', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = tmpWorkspace();
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('rejects a memory file with no frontmatter and writes nothing', async () => {
+    const { writer, indexer } = makeWriter(root, true);
+    await expect(writer.write('memory/SOUL.md', 'just prose, no frontmatter', { actor: 'human' }))
+      .rejects.toMatchObject({ code: 'validation_failed' });
+    expect(fs.existsSync(path.join(root, 'memory/SOUL.md'))).toBe(false);
+    indexer.dispose();
+  });
+
+  it('rejects a SKILL.md missing the nested install field, pointing at it', async () => {
+    const { writer, indexer } = makeWriter(root, true);
+    const content =
+      '---\ntype: skill\ndescription: a skill\nname: web-search\nmetadata:\n  openclaw:\n    requires: {}\n---\nbody\n';
+    try {
+      await writer.write('skills/web-search/SKILL.md', content, { actor: 'human' });
+      throw new Error('should have thrown');
+    } catch (e) {
+      expect((e as { code?: string }).code).toBe('validation_failed');
+      const issues = (e as { details?: { issues?: Array<{ field: string }> } }).details?.issues ?? [];
+      expect(issues.some(i => i.field === 'metadata.openclaw.install')).toBe(true);
+    }
+    expect(fs.existsSync(path.join(root, 'skills/web-search/SKILL.md'))).toBe(false);
+    indexer.dispose();
+  });
+
+  it('accepts a valid skill write', async () => {
+    const { writer, indexer } = makeWriter(root, true);
+    const content =
+      '---\ntype: skill\ndescription: a skill\nname: web-search\nmetadata:\n  openclaw:\n    requires: {}\n    install: ["npm i"]\n---\nbody\n';
+    const res = await writer.write('skills/web-search/SKILL.md', content, { actor: 'human' });
+    expect(res.afterHash.startsWith('sha256:')).toBe(true);
+    expect(fs.existsSync(path.join(root, 'skills/web-search/SKILL.md'))).toBe(true);
+    indexer.dispose();
+  });
+
+  it('flags a frontmatter type that disagrees with the classifier', async () => {
+    const { writer, indexer } = makeWriter(root, true);
+    // Path classifies as memory; frontmatter claims cron.
+    const content = '---\ntype: cron\ndescription: x\n---\nbody\n';
+    try {
+      await writer.write('memory/USER.md', content, { actor: 'human' });
+      throw new Error('should have thrown');
+    } catch (e) {
+      expect((e as { code?: string }).code).toBe('validation_failed');
+      const issues = (e as { details?: { issues?: Array<{ field: string }> } }).details?.issues ?? [];
+      expect(issues.some(i => i.field === 'type')).toBe(true);
+    }
+    indexer.dispose();
+  });
+
+  it('does not validate other-type files (byte round-trip)', async () => {
+    const { writer, indexer } = makeWriter(root, true);
+    // No frontmatter, but `logs/` is `other` → allowed.
+    const res = await writer.write('logs/run.txt', 'anything goes', { actor: 'human' });
+    expect(res.bytesWritten).toBeGreaterThan(0);
+    expect(fs.readFileSync(path.join(root, 'logs/run.txt'), 'utf8')).toBe('anything goes');
     indexer.dispose();
   });
 });

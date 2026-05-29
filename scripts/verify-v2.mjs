@@ -99,6 +99,13 @@ async function main() {
     path.join(workspace, 'memory', 'SOUL.md'),
     '---\ntype: memory\ndescription: seed identity\n---\nI am a test agent.\n',
   );
+  // A skill on disk missing its required `name` — seeded directly (the writer
+  // would reject it) so validate_vault_file has something invalid to report.
+  fs.mkdirSync(path.join(workspace, 'skills', 'bad'), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, 'skills', 'bad', 'SKILL.md'),
+    '---\ntype: skill\ndescription: incomplete skill\n---\nbody\n',
+  );
 
   console.log('\nvessel-vault V2 — MCP write-path verification');
   console.log(`workspace: ${workspace}\n`);
@@ -110,9 +117,11 @@ async function main() {
   const init = await handshake(proc, 'verify-v2');
   assert('server name is vault-mcp', init.result?.serverInfo?.name, v => v === 'vault-mcp');
 
-  console.log('\n2. write_vault_file registered');
+  console.log('\n2. write tools registered');
   const tools = (await call(proc, 'tools/list')).result?.tools ?? [];
-  assert('tool registered: write_vault_file', tools.map(t => t.name), v => v.includes('write_vault_file'));
+  const toolNames = tools.map(t => t.name);
+  assert('tool registered: write_vault_file', toolNames, v => v.includes('write_vault_file'));
+  assert('tool registered: validate_vault_file', toolNames, v => v.includes('validate_vault_file'));
 
   console.log('\n3. Create a new file');
   const created = await call(proc, 'tools/call', {
@@ -134,9 +143,11 @@ async function main() {
 
   console.log('\n6. Conditional write — stale baseHash is rejected');
   const staleHash = structured(read1).hash;
-  // Overwrite underneath, then retry with the now-stale hash.
-  await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/NOTES.md', content: 'changed underneath\n', baseHash: staleHash } });
-  const conflict = await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/NOTES.md', content: 'clobber\n', baseHash: staleHash } });
+  const fm = body => `---\ntype: memory\ndescription: notes\n---\n${body}\n`;
+  // Overwrite underneath (valid frontmatter, currently-valid hash), then retry
+  // with the now-stale hash.
+  await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/NOTES.md', content: fm('changed underneath'), baseHash: staleHash } });
+  const conflict = await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/NOTES.md', content: fm('clobber'), baseHash: staleHash } });
   assert('stale write returns isError', conflict.result?.isError, v => v === true);
   assert('error code is precondition_failed', toolText(conflict), v => v.includes('precondition_failed'));
 
@@ -151,10 +162,25 @@ async function main() {
   assert('traversal returns path_traversal', toolText(trav), v => v.includes('path_traversal') && trav.result?.isError);
   assert('nothing written outside root', fs.existsSync(path.join(path.dirname(workspace), 'escaped.txt')), v => v === false);
 
+  console.log('\n9. Schema validation');
+  // Writing an invalid skill is rejected with the offending field.
+  const badWrite = await call(proc, 'tools/call', {
+    name: 'write_vault_file',
+    arguments: { path: 'skills/web/SKILL.md', content: '---\ntype: skill\ndescription: x\nname: web\nmetadata:\n  openclaw:\n    requires: {}\n---\nbody\n' },
+  });
+  assert('invalid skill write returns validation_failed', toolText(badWrite), v => v.includes('validation_failed') && badWrite.result?.isError);
+  assert('error names the offending nested field', toolText(badWrite), v => v.includes('metadata.openclaw.install'));
+  // validate_vault_file reports the on-disk bad skill as invalid…
+  const vbad = await call(proc, 'tools/call', { name: 'validate_vault_file', arguments: { path: 'skills/bad/SKILL.md' } });
+  assert('validate_vault_file flags the bad skill', structured(vbad), v => v.valid === false && Array.isArray(v.issues) && v.issues.length > 0);
+  // …and the seeded SOUL.md as valid.
+  const vgood = await call(proc, 'tools/call', { name: 'validate_vault_file', arguments: { path: 'memory/SOUL.md' } });
+  assert('validate_vault_file passes a valid memory file', structured(vgood), v => v.valid === true);
+
   proc.kill();
 
   // ── Phase B: read-only default refuses writes ────────────────────────────────
-  console.log('\n9. Read-only default (no --writable) refuses writes');
+  console.log('\n10. Read-only default (no --writable) refuses writes');
   const ro = startServer(workspace, { writable: false });
   await handshake(ro, 'verify-v2-ro');
   const refused = await call(ro, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/X.md', content: 'nope' } });

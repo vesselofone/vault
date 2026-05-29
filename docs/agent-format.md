@@ -62,8 +62,8 @@ metadata:                     # optional, runtime-specific
 
 Rules:
 
-1. The `type` declared in frontmatter must match what the classifier infers from path. Mismatch = warning, not failure (the classifier wins in V1; V2 returns a structured error on `write_vault_file`).
-2. `description` is required if the file is in the export bundle. If absent, vault auto-derives one from the first prose paragraph at index time.
+1. The `type` declared in frontmatter must match what the classifier infers from path. `type` need **not** appear in frontmatter — the classifier owns it — but if present it must match. Mismatch = warning, not failure in V1 (the classifier wins); V2 returns a structured error on `write_vault_file`.
+2. `description` is required for files in the export bundle. **On write** (`write_vault_file`), `description` is required for the contract types (`memory`, `skill`, `cron`) — an explicit description powers the looking-glass cards and search. **At read/index time**, if `description` is absent vault auto-derives one from the first prose paragraph; this is a read-time convenience for files vault did not author and does not relax the write contract.
 3. `provenance.source` is the only frontmatter field vault writes on its own. All other fields are caller-owned.
 4. `metadata.<runtimeId>` is the escape hatch for runtime-specific fields that should not leak into the schema. Vault round-trips it verbatim and does not validate it.
 5. Unknown top-level fields are preserved on round-trip. Vault never strips data it does not understand.
@@ -75,7 +75,7 @@ Rules:
 Files that the runtime loads into the agent's context to shape behavior.
 
 - **Path convention**: any of `SOUL.md`, `AGENTS.md`, `IDENTITY.md`, `USER.md`, `BOOTSTRAP.md`, `HEARTBEAT.md`, or anything under `memory/` or `bank/`.
-- **Frontmatter — required**: `type`, `description`.
+- **Frontmatter — required on write**: `description`. (`type` is inferred from path; if present it must match — rule 1.)
 - **Frontmatter — recommended**: `provenance`.
 - **Content**: markdown.
 
@@ -84,7 +84,7 @@ Files that the runtime loads into the agent's context to shape behavior.
 Installable capabilities. Each skill is a directory with a `SKILL.md` plus supporting files.
 
 - **Path convention**: `skills/<skill-name>/SKILL.md` and siblings.
-- **Frontmatter — required**: `type`, `description`, `name` (matches directory name), `metadata.<runtimeId>.requires` (object), `metadata.<runtimeId>.install` (array).
+- **Frontmatter — required on write**: `description`, `name` (matches directory name), `metadata.<runtimeId>.requires` (object), `metadata.<runtimeId>.install` (array). (`type` is inferred from path; if present it must match.)
 - **Content**: markdown, often with a system-prompt fragment.
 - **Cross-runtime status**: in V4+, only the prose + required + description port across runtimes by default. The `metadata.<runtimeId>` block is honored by the matching runtime and ignored by others. A translator may rewrite the metadata block; without one, the import is reported as "skill metadata declined."
 
@@ -109,7 +109,7 @@ Things the agent produced for the user — a written brief, a plan, a generated 
 Scheduled tasks.
 
 - **Path convention**: under `cron/` or a runtime-specific schedule directory.
-- **Frontmatter — required**: `type`, `description`, `schedule` (cron expression).
+- **Frontmatter — required on write**: `description`, `schedule` (cron expression). (`type` is inferred from path; if present it must match.)
 - **Content**: free-form instructions for what the agent should do when the schedule fires.
 
 ### `config`
@@ -139,7 +139,9 @@ Adapters that organize files differently on disk (Hermes's flat directory, for e
 
 ## Round-trip guarantees
 
-Vault makes one promise: a file exported from a workspace and re-imported into a workspace served by the same runtime ends up byte-identical to the original, including unknown frontmatter fields.
+Vault makes one promise: a file exported from a workspace and re-imported into a workspace served by the same runtime ends up byte-identical to the original, including unknown frontmatter fields. Export/import copies files verbatim, so this holds.
+
+One caveat applies only to *deliberate frontmatter edits* (`add_frontmatter` and the structured editors): those re-serialize the frontmatter block as canonical YAML, so untouched fields may come back re-quoted or re-spaced. The body is preserved verbatim and no field data is lost (unknown fields round-trip), but the frontmatter block itself is not guaranteed byte-identical after such an edit. This does not affect export/import, which never rewrites the block.
 
 Cross-runtime round-trips have no byte-identity guarantee. The translator may rewrite frontmatter, paths, or content. What is guaranteed is that the translator declares per-file what it touched, and the import UI surfaces that.
 

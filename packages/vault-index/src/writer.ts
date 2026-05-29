@@ -5,6 +5,7 @@ import type { VaultIndexer } from './index.js';
 import { VaultWriteError } from './errors.js';
 import { resolveWorkspacePath, isWriteBlocked } from './paths.js';
 import { hashContent, hashesEqual } from './hash.js';
+import { validateVaultFile } from './validate.js';
 
 export interface WriterOptions {
   writable: boolean;
@@ -94,7 +95,18 @@ export class VaultWriter {
       }
     }
 
-    // 5. Persist. Create parent dirs as needed. EACCES (e.g. a :ro Docker mount)
+    // 5. Schema validation (M3). Identity types (memory/skill/cron) must satisfy
+    //    their frontmatter contract before we persist; config/other/session
+    //    round-trip bytes and are never blocked here. The error carries the
+    //    offending field(s) so a UI can point at exactly what's wrong.
+    const report = validateVaultFile(relPath, content);
+    if (!report.valid) {
+      throw new VaultWriteError('validation_failed', `Invalid ${report.type} frontmatter`, {
+        issues: report.issues,
+      });
+    }
+
+    // 6. Persist. Create parent dirs as needed. EACCES (e.g. a :ro Docker mount)
     //    surfaces as a clear io_error rather than a raw stack trace.
     //    Note: the read-current-hash (step 4) → writeFileSync sequence has no
     //    await between them, so it's atomic within Node's single-threaded model.
@@ -113,7 +125,7 @@ export class VaultWriter {
       throw new VaultWriteError('io_error', `Failed to write ${relPath}${hint}`, { cause: code });
     }
 
-    // 6. Freshness (invariant #6): invalidate so the next read rebuilds and
+    // 7. Freshness (invariant #6): invalidate so the next read rebuilds and
     //    reflects this write. Cheaper than eager rebuild under write bursts.
     this.indexer.markStale();
 
