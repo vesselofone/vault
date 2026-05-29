@@ -54,21 +54,44 @@ Goal: a self-hoster gets a usable browser UI without standing up their own React
 
 ## V2 — Editable identity
 
-Goal: the same user who can see their agent's files can change them, with guardrails.
+Goal: the same user who can see their agent's files can change them, with guardrails. Editing is the *editable* pillar of the thesis, and it is the substrate every later write feature builds on — so V2 is built **collaboration-aware** (see V2.5): the write path is designed so comments and agent-feedback drop in later with no rework.
 
 **Scope**
 
 - New MCP tools: `write_vault_file(path, content)`, `add_frontmatter(path, fields)`, `validate_vault_file(path)`.
 - HTTP equivalents: `PUT /vault/file`, `POST /vault/frontmatter`.
+- Writes are opt-in: the read-only mount stays the default; a writable workspace is enabled explicitly (e.g. `--writable` / a writable mount). Nothing becomes writable by accident.
 - Write blocklist mirrors read blocklist plus `.openclaw/`, `.hermes/`, anywhere the adapter declares immutable.
 - Schema-driven validation on write. If a SKILL.md fails frontmatter validation, the write is rejected with a structured error pointing at the invalid field.
+- **Conditional writes (optimistic concurrency).** A write carries the content hash/version it was based on; the server rejects it if the file changed underneath (`409`/precondition-failed). This prevents a human and the agent from silently clobbering each other — the case that becomes common once collaboration (V2.5) lands.
+- **Actor-aware audit.** Audit log entry on every write: `actor (human | agent), when, path, before-hash, after-hash, reason`. The actor distinction is recorded now because comments need to know who did what. Exposed at `GET /vault/audit`.
 - Structured editors in the UI for the highest-traffic file types — start with `memory` (SOUL.md key-value cards) and `skill` (form for name/description/install).
-- Audit log entry on every write: `who, when, path, before-hash, after-hash, reason`. Exposed at `GET /vault/audit`.
 
 **Out of scope for V2**
 
-- Conflict resolution if the agent and the user write the same file simultaneously. V2 assumes the runtime serializes its own writes.
+- Automatic *merge* of concurrent edits. V2 detects conflicts (conditional writes) and rejects the stale write; it does not three-way-merge. The caller re-reads and retries.
+- Comments / collaboration UI (V2.5).
 - Cross-runtime portability (V3).
+
+## V2.5 — Collaboration *(gated)*
+
+Goal: the vault UI is where a user *works with* their agent on its output — not just configures it. A user can comment on a specific part of an artifact the agent produced, and the agent reads that feedback and acts on it. This builds directly on V2's write layer.
+
+**Gate.** This phase is not committed as a bundled deliverable. It ships only after (1) V2 has landed and its write layer is solid, and (2) a thin validation spike — the crudest end-to-end comment loop — shows the agent-response experience is actually good. The spike is cheap; a weak first version of the differentiator is not worth shipping.
+
+**Design (settled)**
+
+- **Comments are workspace files** (a `feedback` type), not a vault-owned store. They are written via V2's write path, ported with the agent, and — crucially — readable by the agent with no special tooling.
+- **Baseline loop requires zero runtime cooperation.** The human comments in the vault UI (→ a comment file); the human triggers the agent through their *existing* chat channel ("address my comments"); the agent reads the comment files and edits the artifact with the **file access it already has**; the human sees the result via the live-polling UI. No skill, no MCP tool for the native agent, no runtime prompt change. The filesystem is the runtime-agnostic interface.
+- **Proactive notification is an optional, per-adapter best-effort.** Where an adapter knows a surface the runtime *already* loads into context, it may place an open-feedback digest there so the agent notices without being told (see [`surfaceFeedback`](architecture.md#vault-adapts-to-runtimes)). Quality varies by runtime; the baseline always works.
+- **Async human ↔ agent only.** No real-time, multi-human, cursor/CRDT collaboration — that is a different product and an explicit non-goal.
+- **Anchoring**: a comment targets a file path plus an anchor — a quoted snippet for text (with an orphan-on-drift fallback) or a cell coordinate for tables. The comment body is never inlined into the artifact.
+- **Scope first to `canvas`** (the agent's own outputs); `memory`/`skill` are edited, not commented on.
+- **Read-only table/grid renderer** for `JSON`/`CSV`/`JSONL`/`sqlite` tables, so feedback can target tabular work too. Editing a cell is just a V2 write; **spreadsheet formulas are out of scope.**
+
+**Deferred / separate track**
+
+- **Rendered export** (`md → docx`, `json → xlsx`) and pushing artifacts to Google Drive: a one-way *share-the-output* feature, later, and deliberately distinct from the `.agent` bundle (which is *identity portability*, V3). No two-way Drive comment sync — it breaks the workspace-is-truth model and is brittle.
 
 ## V3 — Portable identity (the `.agent` format)
 

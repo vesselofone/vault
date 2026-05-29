@@ -200,7 +200,7 @@ A future runtime adding its own root config should add its filename to this list
 
 Until V3 ships, the following may change without a major version bump:
 
-- The set of `FileType` values may grow (additive only).
+- The set of `FileType` values may grow (additive only). A `feedback` type — comments on an artifact, stored as workspace files — is planned for the collaboration phase (V2.5); whether it is included in the export bundle or excluded as transient (like `session`) is still open.
 - The frontmatter contract per type may add optional fields.
 - Adapter classification rules may refine (a file currently `other` may be reclassified into a known type).
 

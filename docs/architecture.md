@@ -114,6 +114,12 @@ export interface RuntimeAdapter {
   readonly runtimeId: RuntimeId;
   readonly workspaceRoot: string;
   listFiles(): Promise<AdapterFile[]>;
+
+  // Optional (V2.5+). Place an open-feedback digest where THIS runtime already
+  // surfaces context to its agent, so the agent notices comments without being
+  // told. Defaults to a no-op; the baseline collaboration loop works without it.
+  // See "Vault adapts to runtimes" below.
+  surfaceFeedback?(digest: FeedbackDigest): Promise<void>;
 }
 
 export interface AdapterFile {
@@ -127,6 +133,19 @@ export interface AdapterFile {
 Today: `OpenClawAdapter`, `HermesAdapter`. Both skip `.env`, `credentials/`, `.memory/`, `browser/` by convention.
 
 To add a new runtime: implement `RuntimeAdapter`, register a `RuntimeId`, contribute a PR. No core changes required.
+
+## Vault adapts to runtimes
+
+A hard design rule, the sibling of the one-directional Vessel coupling:
+
+> **Vault adapts to runtimes. The integration burden is always on vault's side, never the runtime's.** We never ask OpenClaw, Hermes, or any future framework to change its agent's behavior, prompt, or config to suit vault.
+
+The adapter is where that adaptation lives — it already encodes a runtime's *layout*; it may also encode how that runtime *surfaces context*. The consequence is that the only interface vault may rely on across all runtimes is the one every runtime already has: **the filesystem.** The agent reads and writes its own workspace; vault is a view over that. This is what lets vault drop in next to a runtime it has never heard of.
+
+This shapes collaboration (V2.5):
+
+- **Baseline — zero runtime cooperation.** Comments are workspace files. The human comments in vault's UI (a file write); triggers the agent through the runtime's *existing* chat channel; the agent reads the comment files and edits the artifact with the file access it already has. Nothing new is required of the runtime.
+- **`surfaceFeedback` — optional, per-adapter.** Where an adapter knows a context surface the runtime *already* loads (a memory bank, a heartbeat file, Hermes's synthetic memories row), it may write an open-feedback digest there so the agent notices proactively. This is vault adapting to the runtime, encoded on our side — not the runtime adapting to us. It defaults to a no-op; quality varies by runtime; the baseline always works. Injection must be least-invasive and clean up resolved feedback (e.g. don't pollute durable memory with transient comments).
 
 ## Schema and classification
 
