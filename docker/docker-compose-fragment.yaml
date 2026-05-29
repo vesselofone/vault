@@ -11,6 +11,13 @@
 #   VAULT_VERSION             pinned image tag; default: latest
 #   VESSEL_AGENT_ID           agent identifier; default: agent
 #   OPENCLAW_WORKSPACE_DIR    host path to the workspace; default: /home/node/.openclaw/workspace
+#
+# Writes (V2 — editable identity) are OFF by default: read-only mount + no write
+# surface. Enabling them is a deliberate TWO-PART act — neither half alone works:
+#   1. mount the workspace read-WRITE: change `:ro` to `:rw` below, AND
+#   2. set VAULT_WRITABLE=true.
+# If VAULT_WRITABLE=true but the mount stays `:ro`, writes fail with a clear
+# io_error ("workspace appears read-only; mount it :rw to enable writes").
 
 services:
   vault:
@@ -19,11 +26,15 @@ services:
     ports:
       - "127.0.0.1:18791:18791"
     volumes:
+      # Read-only by default. For the V2 write surface, change `:ro` to `:rw`
+      # AND set VAULT_WRITABLE=true (see below).
       - ${OPENCLAW_WORKSPACE_DIR:-/home/node/.openclaw/workspace}:/workspace:ro
     environment:
       VAULT_AUTH_TOKEN: ${VAULT_AUTH_TOKEN:-${OPENCLAW_GATEWAY_TOKEN}}
       VAULT_ALLOWED_ORIGINS: ${VAULT_ALLOWED_ORIGINS:-}
       VAULT_BIND: 0.0.0.0
+      # Opt in to writes (default false). Also requires the `:rw` mount above.
+      # VAULT_WRITABLE: "true"
     mem_limit: 256m
     command:
       ["serve",

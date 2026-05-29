@@ -12,6 +12,7 @@ import {
   HermesAdapter,
   isReadBlocked,
   validateVaultFile,
+  mergeFrontmatter,
 } from '@vessel/vault-index';
 
 export const VAULT_VERSION = '0.1.0';
@@ -284,6 +285,47 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
     }
   );
 
+  // ── add_frontmatter ───────────────────────────────────────────────────────
+  // Merge fields into a file's frontmatter (create if absent) and write it back.
+  // Routes through writer.write, so the blocklist, traversal, validation,
+  // conditional-write, and audit guarantees all apply — it cannot bypass them.
+  server.registerTool(
+    'add_frontmatter',
+    {
+      description:
+        'Merge frontmatter fields into a file (creating it if absent) and write it back. Requires --writable. Subject to the same guardrails as write_vault_file.',
+      inputSchema: {
+        path: z.string().describe('Relative path to the file'),
+        fields: z.record(z.string(), z.unknown()).describe('Frontmatter fields to merge in'),
+        baseHash: z.string().optional().describe('Scheme-tagged hash for a conditional write'),
+        reason: z.string().optional().describe('Short human-readable reason for the change'),
+      },
+      outputSchema: {
+        path: z.string(),
+        hash: z.string(),
+        bytesWritten: z.number().int(),
+      },
+    },
+    async ({ path: filePath, fields, baseHash, reason }) => {
+      try {
+        const current = isBlocked(filePath) ? null : indexer.readWithHash(filePath);
+        const merged = mergeFrontmatter(current?.content ?? '', fields);
+        const res = await writer.write(filePath, merged, {
+          actor: 'agent',
+          ...(baseHash !== undefined ? { baseHash } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        const sc = { path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten };
+        return { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc };
+      } catch (err) {
+        if (err instanceof VaultWriteError) {
+          return { content: [{ type: 'text', text: JSON.stringify(err.toJSON()) }], isError: true };
+        }
+        throw err;
+      }
+    }
+  );
+
   return server;
 }
 
@@ -316,11 +358,67 @@ function applyCorsHeaders(
   allowed: readonly string[],
 ): void {
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   if (isOriginAllowed(origin, allowed)) {
     res.setHeader('Access-Control-Allow-Origin', allowed.includes('*') ? '*' : (origin as string));
     res.setHeader('Vary', 'Origin');
   }
+}
+
+// Cap request bodies before reading (mirrors the import threat model's
+// "cap before reading" spirit — defuses a client streaming an unbounded body).
+const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB
+
+class BodyError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > maxBytes) {
+        reject(new BodyError(413, 'Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new BodyError(400, 'Body must be a JSON object'));
+          return;
+        }
+        resolve(parsed as Record<string, unknown>);
+      } catch {
+        reject(new BodyError(400, 'Invalid JSON body'));
+      }
+    });
+    req.on('error', err => reject(err));
+  });
+}
+
+// Map a VaultWriteError to its HTTP status + { error: code, ...details }. Returns
+// true if it handled the error, false if it wasn't a VaultWriteError (caller
+// rethrows / 500s). Single source of truth so all write routes map identically.
+function sendWriteError(res: http.ServerResponse, err: unknown): boolean {
+  if (err instanceof VaultWriteError) {
+    res.writeHead(err.httpStatus).end(JSON.stringify(err.toJSON()));
+    return true;
+  }
+  if (err instanceof BodyError) {
+    res.writeHead(err.status).end(JSON.stringify({ error: err.message }));
+    return true;
+  }
+  return false;
 }
 
 const PUBLIC_ROUTES = new Set(['/health', '/vault/health', '/vault/version']);
@@ -339,10 +437,8 @@ export function createHttpServer(
     config.agentId,
     config.staleMs !== undefined ? { staleMs: config.staleMs } : {}
   );
-  // Same write core as the stdio transport. HTTP write routes (PUT /vault/file
-  // etc.) land in M5; the seam is wired here.
+  // Same write core as the stdio transport — one source of truth for writes.
   const writer = new VaultWriter(indexer, adapter, writerOptions(config));
-  void writer; // write routes registered in M5
 
   return http.createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -376,6 +472,9 @@ export function createHttpServer(
           agentId: config.agentId,
           runtime: config.runtime,
           vault: VAULT_VERSION,
+          // Capability flag so a UI can show/hide its Edit affordance without
+          // probing a write (M6 consumes this).
+          writable: config.writable ?? false,
         }));
         return;
       }
@@ -419,6 +518,60 @@ export function createHttpServer(
           return !e.path.slice(prefix.length).includes('/');
         });
         res.end(JSON.stringify({ path: p || '/', entries }));
+        return;
+      }
+
+      // ── PUT /vault/file — write (create/overwrite) ─────────────────────────
+      // Auth already passed above. Actor is 'human': the HTTP surface is the
+      // UI/Studio/curl path a person drives (stdio writes are 'agent').
+      if (url.pathname === '/vault/file' && req.method === 'PUT') {
+        const body = await readJsonBody(req, MAX_BODY_BYTES);
+        const p = typeof body['path'] === 'string' ? body['path'] : '';
+        const content = typeof body['content'] === 'string' ? body['content'] : null;
+        if (!p) { res.writeHead(400).end(JSON.stringify({ error: 'path required' })); return; }
+        if (content === null) { res.writeHead(400).end(JSON.stringify({ error: 'content required' })); return; }
+        const baseHash = typeof body['baseHash'] === 'string' ? body['baseHash'] : undefined;
+        const reason = typeof body['reason'] === 'string' ? body['reason'] : undefined;
+        const result = await writer.write(p, content, {
+          actor: 'human',
+          ...(baseHash !== undefined ? { baseHash } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        res.writeHead(200).end(JSON.stringify({ path: result.path, hash: result.afterHash, bytesWritten: result.bytesWritten }));
+        return;
+      }
+
+      // ── POST /vault/frontmatter — merge fields then write ──────────────────
+      // Routes through writer.write so blocklist, traversal, validation,
+      // conditional-write, and audit all apply uniformly (no guardrail bypass).
+      if (url.pathname === '/vault/frontmatter' && req.method === 'POST') {
+        const body = await readJsonBody(req, MAX_BODY_BYTES);
+        const p = typeof body['path'] === 'string' ? body['path'] : '';
+        const fields = body['fields'];
+        if (!p) { res.writeHead(400).end(JSON.stringify({ error: 'path required' })); return; }
+        if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+          res.writeHead(400).end(JSON.stringify({ error: 'fields must be an object' })); return;
+        }
+        const baseHash = typeof body['baseHash'] === 'string' ? body['baseHash'] : undefined;
+        const reason = typeof body['reason'] === 'string' ? body['reason'] : undefined;
+        // Merge into the current content (empty if the file is new).
+        const current = isBlocked(p) ? null : indexer.readWithHash(p);
+        const merged = mergeFrontmatter(current?.content ?? '', fields as Record<string, unknown>);
+        const result = await writer.write(p, merged, {
+          actor: 'human',
+          ...(baseHash !== undefined ? { baseHash } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        res.writeHead(200).end(JSON.stringify({ path: result.path, hash: result.afterHash }));
+        return;
+      }
+
+      // ── GET /vault/audit — the tamper-evident write trail ──────────────────
+      if (url.pathname === '/vault/audit') {
+        const limitParam = url.searchParams.get('limit');
+        const limit = limitParam ? Math.max(1, parseInt(limitParam, 10)) : undefined;
+        const { entries, tamperedAt } = writer.readAudit(limit !== undefined ? { limit } : {});
+        res.end(JSON.stringify({ entries, tampered: tamperedAt !== null, tamperedAt }));
         return;
       }
 
@@ -467,6 +620,10 @@ export function createHttpServer(
 
       res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
     } catch (err) {
+      if (res.headersSent) { res.end(); return; }
+      // VaultWriteError → its mapped status; BodyError → 413/400. Anything else
+      // is an unexpected 500.
+      if (sendWriteError(res, err)) return;
       console.error(`${HTTP_LOG_PREFIX} HTTP error:`, err);
       res.writeHead(500).end(JSON.stringify({ error: 'Internal error' }));
     }

@@ -65,8 +65,9 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 
 ## What you get
 
-- **5 MCP tools**: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`
-- **HTTP REST**: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`
+- **MCP tools**: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index` — plus `write_vault_file`, `add_frontmatter`, `validate_vault_file` when started `--writable` (V2)
+- **HTTP REST**: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health` — plus `PUT /vault/file`, `POST /vault/frontmatter`, `GET /vault/audit` when writable (V2)
+- **Editable identity (V2)**: opt-in writes with a blocklist, path-traversal guard, frontmatter validation, optimistic-concurrency conflict detection, and a tamper-evident audit log — read-only stays the default
 - **BM25 search** over the agent's files with SQLite FTS5
 - **Type-aware view**: files are grouped as `memory`, `skill`, `session`, `canvas`, `cron`, `config`, `other`
 - **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small `RuntimeAdapter` interface

@@ -369,6 +369,178 @@ describe('createHttpServer — blocklist + path traversal', () => {
   });
 });
 
+describe('createHttpServer — write surface (writable)', () => {
+  let workspaceDir: string;
+  let stateDir: string;
+  let prevStateDir: string | undefined;
+  let server: http.Server;
+  let baseUrl: string;
+  const authed = (extra: RequestInit = {}): RequestInit => ({
+    ...extra,
+    headers: { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json', ...(extra.headers ?? {}) },
+  });
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    stateDir = mkdtempSync(path.join(os.tmpdir(), 'vault-state-'));
+    prevStateDir = process.env['VAULT_STATE_DIR'];
+    process.env['VAULT_STATE_DIR'] = stateDir;
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw', writable: true, staleMs: 0 },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    baseUrl = `http://127.0.0.1:${await listenOnRandomPort(server)}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+    rmSync(stateDir, { recursive: true, force: true });
+    if (prevStateDir === undefined) delete process.env['VAULT_STATE_DIR'];
+    else process.env['VAULT_STATE_DIR'] = prevStateDir;
+  });
+
+  const VALID_MEMORY = '---\ntype: memory\ndescription: notes\n---\nhello\n';
+
+  it('PUT /vault/file writes and returns a hash; the change is readable (freshness)', async () => {
+    const put = await fetch(`${baseUrl}/vault/file`, authed({
+      method: 'PUT',
+      body: JSON.stringify({ path: 'memory/NOTES.md', content: VALID_MEMORY, reason: 'add notes' }),
+    }));
+    expect(put.status).toBe(200);
+    const body = (await put.json()) as { path: string; hash: string };
+    expect(body.hash).toMatch(/^sha256:/);
+
+    const get = await fetch(`${baseUrl}/vault/file?path=memory/NOTES.md`, authed());
+    const file = (await get.json()) as { content: string; hash: string };
+    expect(file.content).toContain('hello');
+    expect(file.hash).toBe(body.hash);
+  });
+
+  it('PUT without a token is 401 (auth runs before write)', async () => {
+    const res = await fetch(`${baseUrl}/vault/file`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'memory/NOTES.md', content: VALID_MEMORY }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('PUT to a blocked path is 403', async () => {
+    const res = await fetch(`${baseUrl}/vault/file`, authed({
+      method: 'PUT',
+      body: JSON.stringify({ path: '.env', content: 'SECRET=1' }),
+    }));
+    expect(res.status).toBe(403);
+    expect((await res.json() as { error: string }).error).toBe('blocked');
+  });
+
+  it('PUT with a traversal path is 400 path_traversal', async () => {
+    const res = await fetch(`${baseUrl}/vault/file`, authed({
+      method: 'PUT',
+      body: JSON.stringify({ path: '../escape.txt', content: 'x' }),
+    }));
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: string }).error).toBe('path_traversal');
+  });
+
+  it('PUT with a stale baseHash is 409 precondition_failed', async () => {
+    await fetch(`${baseUrl}/vault/file`, authed({ method: 'PUT', body: JSON.stringify({ path: 'memory/NOTES.md', content: VALID_MEMORY }) }));
+    const res = await fetch(`${baseUrl}/vault/file`, authed({
+      method: 'PUT',
+      body: JSON.stringify({ path: 'memory/NOTES.md', content: VALID_MEMORY, baseHash: 'sha256:stale' }),
+    }));
+    expect(res.status).toBe(409);
+    expect((await res.json() as { error: string }).error).toBe('precondition_failed');
+  });
+
+  it('PUT an invalid SKILL.md is 422 validation_failed with the offending field', async () => {
+    const res = await fetch(`${baseUrl}/vault/file`, authed({
+      method: 'PUT',
+      body: JSON.stringify({ path: 'skills/web/SKILL.md', content: '---\ntype: skill\ndescription: x\nname: web\nmetadata:\n  openclaw:\n    requires: {}\n---\nbody\n' }),
+    }));
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string; issues: Array<{ field: string }> };
+    expect(body.error).toBe('validation_failed');
+    expect(body.issues.some(i => i.field === 'metadata.openclaw.install')).toBe(true);
+  });
+
+  it('POST /vault/frontmatter merges fields, preserves unknown, re-validates', async () => {
+    // Seed a memory file with an unknown field.
+    await fetch(`${baseUrl}/vault/file`, authed({
+      method: 'PUT',
+      body: JSON.stringify({ path: 'memory/USER.md', content: '---\ntype: memory\ndescription: old\ncustom: keep\n---\nbody\n' }),
+    }));
+    const res = await fetch(`${baseUrl}/vault/frontmatter`, authed({
+      method: 'POST',
+      body: JSON.stringify({ path: 'memory/USER.md', fields: { description: 'new' } }),
+    }));
+    expect(res.status).toBe(200);
+    const get = await fetch(`${baseUrl}/vault/file?path=memory/USER.md`, authed());
+    const content = (await get.json() as { content: string }).content;
+    expect(content).toContain('description: new');
+    expect(content).toContain('custom: keep');
+  });
+
+  it('GET /vault/audit shows the write with actor:human and tampered:false', async () => {
+    await fetch(`${baseUrl}/vault/file`, authed({ method: 'PUT', body: JSON.stringify({ path: 'memory/NOTES.md', content: VALID_MEMORY, reason: 'r' }) }));
+    const res = await fetch(`${baseUrl}/vault/audit`, authed());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { entries: Array<{ actor: string; path: string }>; tampered: boolean };
+    expect(body.tampered).toBe(false);
+    expect(body.entries.some(e => e.actor === 'human' && e.path === 'memory/NOTES.md')).toBe(true);
+  });
+
+  it('OPTIONS preflight advertises PUT', async () => {
+    const res = await fetch(`${baseUrl}/vault/file`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://x.example', 'Access-Control-Request-Method': 'PUT' },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-methods')).toContain('PUT');
+  });
+
+  it('GET /health reports writable:true', async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    expect((await res.json() as { writable: boolean }).writable).toBe(true);
+  });
+});
+
+describe('createHttpServer — write surface (read-only default)', () => {
+  let workspaceDir: string;
+  let server: http.Server;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    server = createHttpServer(
+      { agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['*'] },
+    );
+    baseUrl = `http://127.0.0.1:${await listenOnRandomPort(server)}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('PUT is 403 not_writable and the file is not created', async () => {
+    const res = await fetch(`${baseUrl}/vault/file`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'memory/NOTES.md', content: '---\ntype: memory\ndescription: x\n---\nb\n' }),
+    });
+    expect(res.status).toBe(403);
+    expect((await res.json() as { error: string }).error).toBe('not_writable');
+  });
+
+  it('GET /health reports writable:false', async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    expect((await res.json() as { writable: boolean }).writable).toBe(false);
+  });
+});
+
 // MCP tool coverage over the in-memory transport. Guards the structuredContent
 // contract (hash on read/write) so it can't silently regress if the SDK changes
 // how it treats tools — outputSchema makes it validated, these assert it lands.
@@ -474,6 +646,21 @@ describe('MCP write_vault_file', () => {
     expect(stale.isError).toBe(true);
     expect(stale.content?.[0]?.text).toContain('precondition_failed');
 
+    await mcp.close();
+  });
+
+  it('add_frontmatter merges fields into a file and writes it back', async () => {
+    const mcp = await connectMcp({ agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw', writable: true });
+    // SOUL.md is seeded with a valid memory frontmatter; merge a new field.
+    const res = (await mcp.client.callTool({
+      name: 'add_frontmatter',
+      arguments: { path: 'SOUL.md', fields: { description: 'updated identity' } },
+    })) as ToolResult;
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent?.['hash']).toMatch(/^sha256:/);
+
+    const read = (await mcp.client.callTool({ name: 'read_vault_file', arguments: { path: 'SOUL.md' } })) as ToolResult;
+    expect(read.content?.[0]?.text).toContain('description: updated identity');
     await mcp.close();
   });
 });

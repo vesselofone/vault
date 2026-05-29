@@ -21,7 +21,7 @@ Vault is a sidecar you *run* and talk to over a wire protocol — your code (in 
 }
 ```
 
-Tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`.
+Read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`. With `--writable` (V2): `write_vault_file`, `add_frontmatter`, `validate_vault_file`.
 
 **HTTP REST + embedded UI** on `:18791`:
 
@@ -30,7 +30,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default \
   --runtime openclaw --http-port 18791
 ```
 
-Routes: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`, `GET /vault/version`. All `/vault/*` routes require `Authorization: Bearer <token>`. Open `http://localhost:18791/` for the UI.
+Routes: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`, `GET /vault/version`. With `--writable` (V2): `PUT /vault/file`, `POST /vault/frontmatter`, `GET /vault/audit`. All `/vault/*` routes require `Authorization: Bearer <token>`. Open `http://localhost:18791/` for the UI.
 
 ## Configuration
 

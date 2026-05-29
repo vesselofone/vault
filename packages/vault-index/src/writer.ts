@@ -6,7 +6,7 @@ import { VaultWriteError } from './errors.js';
 import { resolveWorkspacePath, isWriteBlocked } from './paths.js';
 import { hashContent, hashesEqual } from './hash.js';
 import { validateVaultFile } from './validate.js';
-import { AuditLog } from './audit.js';
+import { AuditLog, type AuditReadResult } from './audit.js';
 
 export interface WriterOptions {
   writable: boolean;
@@ -55,6 +55,13 @@ export class VaultWriter {
     // The key is loaded/created lazily on first append, so constructing the log
     // for a read-only or never-written server touches no disk.
     if (opts.auditDir) this.audit = new AuditLog(opts.auditDir, opts.hmacKey);
+  }
+
+  // Read the audit trail (for GET /vault/audit). Returns an empty, untampered
+  // result when auditing is disabled so callers need no special-casing.
+  readAudit(opts: { limit?: number } = {}): AuditReadResult {
+    if (!this.audit) return { entries: [], tamperedAt: null };
+    return this.audit.read(opts);
   }
 
   async write(relPath: string, content: string, ctx: WriteContext): Promise<WriteResult> {
