@@ -16,7 +16,8 @@
     "clean": "tsc -b --clean && rm -rf packages/*/dist",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "verify:v2": "node scripts/verify-v2.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.9.1",

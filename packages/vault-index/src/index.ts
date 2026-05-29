@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { RuntimeAdapter, VaultEntry, VaultIndex, FileType, RuntimeId } from './types.js';
 import { parseFrontmatter, extractDescription } from './frontmatter.js';
+import { hashContent } from './hash.js';
 import { VaultFts, type SearchResult } from './fts.js';
 
 export { OpenClawAdapter } from './adapters/openclaw.js';
@@ -10,6 +11,7 @@ export { VaultFts } from './fts.js';
 export { parseFrontmatter, extractDescription, mergeFrontmatter } from './frontmatter.js';
 export { VaultWriter } from './writer.js';
 export type { WriterOptions, WriteContext, WriteResult } from './writer.js';
+export { hashContent, hashesEqual } from './hash.js';
 export { VaultWriteError, isVaultWriteError } from './errors.js';
 export type { WriteErrorCode } from './errors.js';
 export { resolveWorkspacePath, isReadBlocked, isWriteBlocked } from './paths.js';
@@ -125,6 +127,15 @@ export class VaultIndexer {
     } catch {
       return null;
     }
+  }
+
+  // Read text plus the scheme-tagged content hash in one shot, so the server
+  // can hand the client the baseHash it needs for a later conditional write
+  // without re-reading the file. Returns null for unreadable/synthetic entries.
+  readWithHash(relPath: string): { content: string; hash: string } | null {
+    const content = this.readText(relPath);
+    if (content === null) return null;
+    return { content, hash: hashContent(content) };
   }
 
   readBinary(relPath: string): Buffer | null {

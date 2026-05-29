@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   VaultIndexer,
   VaultWriter,
+  VaultWriteError,
   OpenClawAdapter,
   HermesAdapter,
   isReadBlocked,
@@ -52,10 +53,8 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
   );
 
   // Both transports invoke the same write core (no second source of truth),
-  // exactly as they share the indexer. Write tools register in M2; the wiring
-  // lands here so the writer's lifecycle matches the indexer's.
+  // exactly as they share the indexer.
   const writer = new VaultWriter(indexer, adapter, { writable: config.writable ?? false });
-  void writer; // write tools registered in M2/M5
 
   const server = new McpServer({
     name: 'vault-mcp',
@@ -108,10 +107,23 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
   );
 
   // ── read_vault_file ──────────────────────────────────────────────────────
-  server.tool(
+  // outputSchema is declared so structuredContent is spec-correct and validated
+  // by the SDK, not an incidental passthrough. Consequence: every NON-error
+  // branch must return structuredContent (the SDK throws otherwise), so the
+  // image/video branches carry it too. `hash` is optional (binary/video skip it).
+  server.registerTool(
     'read_vault_file',
-    'Read the content of a file in the agent workspace.',
-    { path: z.string().describe('Relative path to the file') },
+    {
+      description: 'Read the content of a file in the agent workspace.',
+      inputSchema: { path: z.string().describe('Relative path to the file') },
+      outputSchema: {
+        path: z.string(),
+        mimeType: z.string(),
+        hash: z.string().optional().describe('Scheme-tagged content hash; use as baseHash for a conditional write'),
+        sizeBytes: z.number().int().optional(),
+        note: z.string().optional(),
+      },
+    },
     async ({ path: filePath }) => {
       if (isBlocked(filePath)) {
         return { content: [{ type: 'text', text: 'Access denied.' }], isError: true };
@@ -125,9 +137,8 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
       const isVideo = entry.mimeType.startsWith('video/');
 
       if (isVideo) {
-        return {
-          content: [{ type: 'text', text: JSON.stringify({ path: filePath, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes, note: 'video content not served inline' }) }],
-        };
+        const sc = { path: filePath, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes, note: 'video content not served inline' };
+        return { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc };
       }
 
       if (isImage) {
@@ -135,14 +146,21 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
         if (!buf) return { content: [{ type: 'text', text: 'Could not read file.' }], isError: true };
         return {
           content: [{ type: 'image', data: buf.toString('base64'), mimeType: entry.mimeType }],
+          structuredContent: { path: filePath, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes },
         };
       }
 
-      const text = indexer.readText(filePath);
-      if (text === null) {
+      const result = indexer.readWithHash(filePath);
+      if (result === null) {
         return { content: [{ type: 'text', text: 'Could not read file.' }], isError: true };
       }
-      return { content: [{ type: 'text', text }] };
+      // content[0].text stays the raw file (agent contract); the scheme-tagged
+      // hash rides along in structuredContent so a client can use it as the
+      // baseHash for a later conditional write_vault_file.
+      return {
+        content: [{ type: 'text', text: result.content }],
+        structuredContent: { path: filePath, mimeType: entry.mimeType, hash: result.hash },
+      };
     }
   );
 
@@ -177,6 +195,47 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
       return {
         content: [{ type: 'text', text: JSON.stringify({ agentId: idx.agentId, indexedAt: idx.indexedAt, totalFiles: idx.entries.length }) }],
       };
+    }
+  );
+
+  // ── write_vault_file ──────────────────────────────────────────────────────
+  // Actor is 'agent' on stdio: the transport is process-local, spawned by the
+  // runtime, with no human bearer token (the HTTP route passes 'human' in M5).
+  server.registerTool(
+    'write_vault_file',
+    {
+      description:
+        'Write (create or overwrite) a file in the agent workspace. Requires the server to be started with --writable. Pass baseHash (from read_vault_file) for a conditional write that rejects if the file changed underneath.',
+      inputSchema: {
+        path: z.string().describe('Relative path to the file'),
+        content: z.string().describe('Full new file content'),
+        baseHash: z
+          .string()
+          .optional()
+          .describe('Scheme-tagged hash the edit was based on; rejects with precondition_failed if stale'),
+        reason: z.string().optional().describe('Short human-readable reason for the change'),
+      },
+      outputSchema: {
+        path: z.string(),
+        hash: z.string().describe('Scheme-tagged hash of the written content'),
+        bytesWritten: z.number().int(),
+      },
+    },
+    async ({ path: filePath, content, baseHash, reason }) => {
+      try {
+        const res = await writer.write(filePath, content, {
+          actor: 'agent',
+          ...(baseHash !== undefined ? { baseHash } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        const sc = { path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten };
+        return { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc };
+      } catch (err) {
+        if (err instanceof VaultWriteError) {
+          return { content: [{ type: 'text', text: JSON.stringify(err.toJSON()) }], isError: true };
+        }
+        throw err;
+      }
     }
   );
 
@@ -335,8 +394,13 @@ export function createHttpServer(
           res.end(buf ?? Buffer.alloc(0));
           return;
         }
-        const text = indexer.readText(p) ?? '';
-        res.end(JSON.stringify({ path: p, mimeType: entry.mimeType, content: text }));
+        const rd = indexer.readWithHash(p);
+        res.end(JSON.stringify({
+          path: p,
+          mimeType: entry.mimeType,
+          content: rd?.content ?? '',
+          hash: rd?.hash ?? null,
+        }));
         return;
       }
 

@@ -4,7 +4,10 @@ import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import type http from 'node:http';
-import { createHttpServer, SCHEMA_VERSION, VAULT_VERSION } from './server.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createHttpServer, createVaultServer, SCHEMA_VERSION, VAULT_VERSION } from './server.js';
+import type { VaultServerConfig } from './server.js';
 
 const TEST_TOKEN = 'a'.repeat(32);
 const OTHER_TOKEN = 'b'.repeat(32);
@@ -353,5 +356,111 @@ describe('createHttpServer — blocklist + path traversal', () => {
       headers: { Authorization: `Bearer ${TEST_TOKEN}` },
     });
     expect(res.status).toBe(404);
+  });
+
+  it('GET /vault/file returns a scheme-tagged hash for the conditional-write flow', async () => {
+    const res = await fetch(`${baseUrl}/vault/file?path=SOUL.md`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { hash: string; content: string };
+    expect(body.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(body.content).toContain('Hello world');
+  });
+});
+
+// MCP tool coverage over the in-memory transport. Guards the structuredContent
+// contract (hash on read/write) so it can't silently regress if the SDK changes
+// how it treats tools — outputSchema makes it validated, these assert it lands.
+type ToolResult = {
+  isError?: boolean;
+  content?: Array<{ type: string; text?: string }>;
+  structuredContent?: Record<string, unknown>;
+};
+
+async function connectMcp(config: VaultServerConfig): Promise<{ client: Client; close: () => Promise<void> }> {
+  const server = createVaultServer(config);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'mcp-test', version: '0.0.0' });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return {
+    client,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
+}
+
+describe('MCP read_vault_file — structuredContent.hash', () => {
+  let workspaceDir: string;
+  let mcp: { client: Client; close: () => Promise<void> };
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    mcp = await connectMcp({ agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' });
+  });
+
+  afterEach(async () => {
+    await mcp.close();
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('exposes a scheme-tagged hash in structuredContent and keeps raw text in content', async () => {
+    const res = (await mcp.client.callTool({ name: 'read_vault_file', arguments: { path: 'SOUL.md' } })) as ToolResult;
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent?.['hash']).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(res.content?.[0]?.text).toContain('Hello world');
+  });
+});
+
+describe('MCP write_vault_file', () => {
+  let workspaceDir: string;
+
+  beforeEach(() => {
+    workspaceDir = makeWorkspace();
+  });
+
+  afterEach(() => {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('refuses with not_writable when the server is read-only (default)', async () => {
+    const mcp = await connectMcp({ agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw' });
+    const res = (await mcp.client.callTool({
+      name: 'write_vault_file',
+      arguments: { path: 'memory/NEW.md', content: 'nope' },
+    })) as ToolResult;
+    expect(res.isError).toBe(true);
+    expect(res.content?.[0]?.text).toContain('not_writable');
+    await mcp.close();
+  });
+
+  it('writes when writable and returns a hash; rejects a stale baseHash with precondition_failed', async () => {
+    const mcp = await connectMcp({ agentId: 'test-agent', workspaceRoot: workspaceDir, runtime: 'openclaw', writable: true });
+
+    const first = (await mcp.client.callTool({
+      name: 'write_vault_file',
+      arguments: { path: 'memory/NOTES.md', content: 'v1\n' },
+    })) as ToolResult;
+    expect(first.isError).toBeFalsy();
+    const v1Hash = first.structuredContent?.['hash'] as string;
+    expect(v1Hash).toMatch(/^sha256:/);
+
+    // Change it underneath using the valid v1 hash.
+    await mcp.client.callTool({
+      name: 'write_vault_file',
+      arguments: { path: 'memory/NOTES.md', content: 'v2\n', baseHash: v1Hash },
+    });
+
+    // Retrying with the now-stale v1 hash must be rejected.
+    const stale = (await mcp.client.callTool({
+      name: 'write_vault_file',
+      arguments: { path: 'memory/NOTES.md', content: 'clobber\n', baseHash: v1Hash },
+    })) as ToolResult;
+    expect(stale.isError).toBe(true);
+    expect(stale.content?.[0]?.text).toContain('precondition_failed');
+
+    await mcp.close();
   });
 });

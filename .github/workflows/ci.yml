@@ -34,3 +34,10 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # MCP write-path e2e — seeds its own throwaway workspace, so it needs no
+      # external state. Guards the structuredContent contract and the write
+      # guardrails (conditional writes, blocklist, traversal, read-only default)
+      # against silent regressions that unit tests alone wouldn't catch.
+      - name: Verify V2 write path (MCP e2e)
+        run: npm run verify:v2
