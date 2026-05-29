@@ -116,7 +116,11 @@ async function main(): Promise<void> {
         : path.join(os.homedir(), '.openclaw', 'workspace', 'default');
     const workspaceRoot = flags['workspace'] ?? defaultRoot;
     const agentId = flags['agent-id'] ?? path.basename(workspaceRoot);
-    const config = { agentId, workspaceRoot, runtime };
+    // In HTTP mode the UI polls every few seconds; keep the indexer's
+    // stale window short so a poll-triggered request sees recent changes.
+    // VAULT_STALE_MS overrides; default 5s for HTTP, longer for stdio
+    // (set further below when we know which transport we're starting).
+    const config: { agentId: string; workspaceRoot: string; runtime: 'openclaw' | 'hermes'; staleMs?: number } = { agentId, workspaceRoot, runtime };
 
     const httpPortStr = flags['http-port'];
     if (httpPortStr) {
@@ -135,6 +139,10 @@ async function main(): Promise<void> {
 
       const bind = process.env['VAULT_BIND'] ?? '127.0.0.1';
       const serveUi = !flags['no-ui'];
+
+      const staleMsEnv = process.env['VAULT_STALE_MS'];
+      const staleMs = staleMsEnv ? Math.max(1000, parseInt(staleMsEnv, 10)) : 5000;
+      config.staleMs = staleMs;
 
       await startHttpServer(config, { port, authToken, allowedOrigins, bind, serveUi });
       return;

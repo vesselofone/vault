@@ -253,6 +253,16 @@ const UI_HTML = `<!doctype html>
   let searchTimer = null;
   let allEntries = [];
 
+  // Live updates: poll the tree on an interval so the file list reflects what
+  // the agent just touched, without a manual refresh. The server keeps a short
+  // index stale window in HTTP mode (VAULT_STALE_MS, default 5s), so polling at
+  // this cadence is cheap — most polls hit the cached index. We only redraw when
+  // the data actually changed (path/size/mtime signature), so the poll never
+  // disturbs hover, scroll, or selection when nothing moved.
+  const LIVE_POLL_MS = 5000;
+  let livePollTimer = null;
+  let lastTreeSig = '';
+
   // Settings — type filter. Defaults to all enabled. Persists in localStorage
   // so a user's preferred view survives reloads.
   const ENABLED_TYPES_KEY = 'vault_enabled_types';
@@ -375,6 +385,12 @@ const UI_HTML = `<!doctype html>
     });
   }
 
+  function treeSignature(entries) {
+    // Cheap change-detector: path + size + mtime per entry. Catches creates,
+    // deletes, and edits (mtime moves even when size is unchanged).
+    return entries.map((e) => e.path + ':' + e.sizeBytes + ':' + e.modifiedAt).join('|');
+  }
+
   async function loadTree() {
     sidebar.innerHTML = '<div class="loading">Loading…</div>';
     try {
@@ -383,10 +399,37 @@ const UI_HTML = `<!doctype html>
       if (!res.ok) throw new Error('tree ' + res.status);
       const d = await res.json();
       allEntries = flattenTree(d.tree, []);
+      lastTreeSig = treeSignature(allEntries);
       renderTree(allEntries);
     } catch (err) {
       sidebar.innerHTML = '<div class="err">Failed to load tree: ' + escapeHtml(err.message) + '</div>';
     }
+  }
+
+  // Quiet background poll. Never shows a spinner, never touches the DOM unless
+  // the tree actually changed, and yields to an in-progress search so it can't
+  // clobber search results. Transient errors are swallowed — the manual Refresh
+  // button and the next poll are the recovery path.
+  async function pollTree() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch('/vault/tree', { headers: authHeaders() });
+      if (!res.ok) return;
+      const d = await res.json();
+      const entries = flattenTree(d.tree, []);
+      const sig = treeSignature(entries);
+      if (sig === lastTreeSig) return;
+      lastTreeSig = sig;
+      allEntries = entries;
+      // Update data always; only redraw the list when not mid-search, so a
+      // cleared search immediately shows fresh data.
+      if (!searchInput.value.trim()) renderTree(allEntries);
+    } catch (e) { /* transient — ignore */ }
+  }
+
+  function startLivePolling() {
+    if (livePollTimer) clearInterval(livePollTimer);
+    livePollTimer = setInterval(pollTree, LIVE_POLL_MS);
   }
 
   async function showFile(path) {
@@ -507,6 +550,7 @@ const UI_HTML = `<!doctype html>
     if (!ok) return;
     if (!token) { promptAuth(); return; }
     await loadTree();
+    startLivePolling();
   })();
 })();
 </script>
