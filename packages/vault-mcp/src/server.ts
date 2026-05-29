@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   VaultIndexer,
   VaultWriter,
+  VaultWriteError,
   OpenClawAdapter,
   HermesAdapter,
   isReadBlocked,
@@ -52,10 +53,8 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
   );
 
   // Both transports invoke the same write core (no second source of truth),
-  // exactly as they share the indexer. Write tools register in M2; the wiring
-  // lands here so the writer's lifecycle matches the indexer's.
+  // exactly as they share the indexer.
   const writer = new VaultWriter(indexer, adapter, { writable: config.writable ?? false });
-  void writer; // write tools registered in M2/M5
 
   const server = new McpServer({
     name: 'vault-mcp',
@@ -138,11 +137,17 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
         };
       }
 
-      const text = indexer.readText(filePath);
-      if (text === null) {
+      const result = indexer.readWithHash(filePath);
+      if (result === null) {
         return { content: [{ type: 'text', text: 'Could not read file.' }], isError: true };
       }
-      return { content: [{ type: 'text', text }] };
+      // content[0].text stays the raw file (agent contract); the scheme-tagged
+      // hash rides along in structuredContent so a client can use it as the
+      // baseHash for a later conditional write_vault_file.
+      return {
+        content: [{ type: 'text', text: result.content }],
+        structuredContent: { path: filePath, hash: result.hash },
+      };
     }
   );
 
@@ -177,6 +182,41 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
       return {
         content: [{ type: 'text', text: JSON.stringify({ agentId: idx.agentId, indexedAt: idx.indexedAt, totalFiles: idx.entries.length }) }],
       };
+    }
+  );
+
+  // ── write_vault_file ──────────────────────────────────────────────────────
+  // Actor is 'agent' on stdio: the transport is process-local, spawned by the
+  // runtime, with no human bearer token (the HTTP route passes 'human' in M5).
+  server.tool(
+    'write_vault_file',
+    'Write (create or overwrite) a file in the agent workspace. Requires the server to be started with --writable. Pass baseHash (from read_vault_file) for a conditional write that rejects if the file changed underneath.',
+    {
+      path: z.string().describe('Relative path to the file'),
+      content: z.string().describe('Full new file content'),
+      baseHash: z
+        .string()
+        .optional()
+        .describe('Scheme-tagged hash the edit was based on; rejects with precondition_failed if stale'),
+      reason: z.string().optional().describe('Short human-readable reason for the change'),
+    },
+    async ({ path: filePath, content, baseHash, reason }) => {
+      try {
+        const res = await writer.write(filePath, content, {
+          actor: 'agent',
+          ...(baseHash !== undefined ? { baseHash } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten }) }],
+          structuredContent: { path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten },
+        };
+      } catch (err) {
+        if (err instanceof VaultWriteError) {
+          return { content: [{ type: 'text', text: JSON.stringify(err.toJSON()) }], isError: true };
+        }
+        throw err;
+      }
     }
   );
 
@@ -335,8 +375,13 @@ export function createHttpServer(
           res.end(buf ?? Buffer.alloc(0));
           return;
         }
-        const text = indexer.readText(p) ?? '';
-        res.end(JSON.stringify({ path: p, mimeType: entry.mimeType, content: text }));
+        const rd = indexer.readWithHash(p);
+        res.end(JSON.stringify({
+          path: p,
+          mimeType: entry.mimeType,
+          content: rd?.content ?? '',
+          hash: rd?.hash ?? null,
+        }));
         return;
       }
 

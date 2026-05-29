@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// End-to-end MCP transport verification for vault-mcp V2 (write path).
+// Seeds a throwaway workspace, spawns `serve --writable`, drives the JSON-RPC
+// handshake, and exercises write_vault_file + the conditional-write / blocklist
+// / freshness guarantees. Then re-spawns WITHOUT --writable to prove the
+// read-only default refuses writes. Prints PASS / FAIL per assertion.
+//
+// Mirrors scripts/verify-p1.mjs. Not part of `vitest run` — a manual/CI gate.
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const SERVER = path.resolve('packages/vault-mcp/dist/cli.js');
+const NODE = process.execPath;
+
+// ── MCP framing — SDK v1.29 uses newline-delimited JSON ──────────────────────
+
+function encode(obj) {
+  return JSON.stringify(obj) + '\n';
+}
+
+function createParser(onMessage) {
+  let buf = '';
+  return chunk => {
+    buf += chunk;
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      try { onMessage(JSON.parse(t)); } catch {}
+    }
+  };
+}
+
+// ── Test runner ───────────────────────────────────────────────────────────────
+
+let id = 1;
+const pending = new Map();
+const results = [];
+
+function assert(label, actual, check) {
+  const ok = check(actual);
+  results.push({ label, ok, detail: ok ? '' : JSON.stringify(actual).slice(0, 160) });
+  console.log(`  ${ok ? '✓' : '✗'} ${label}`);
+}
+
+function call(proc, method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const msgId = id++;
+    pending.set(msgId, { resolve, reject });
+    proc.stdin.write(encode({ jsonrpc: '2.0', id: msgId, method, params }));
+    setTimeout(() => reject(new Error(`timeout: ${method}`)), 8000);
+  });
+}
+
+function notify(proc, method, params = {}) {
+  proc.stdin.write(encode({ jsonrpc: '2.0', method, params }));
+}
+
+function startServer(workspace, { writable }) {
+  const args = [SERVER, 'serve', '--workspace', workspace, '--agent-id', 'verify-v2'];
+  if (writable) args.push('--writable');
+  const proc = spawn(NODE, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  proc.stderr.on('data', d => {
+    const msg = d.toString().trim();
+    if (msg) console.error('  [stderr]', msg);
+  });
+  const parse = createParser(msg => {
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const { resolve } = pending.get(msg.id);
+      pending.delete(msg.id);
+      resolve(msg);
+    }
+  });
+  proc.stdout.on('data', chunk => parse(chunk.toString()));
+  return proc;
+}
+
+async function handshake(proc, name) {
+  const init = await call(proc, 'initialize', {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+    clientInfo: { name, version: '0.0.1' },
+  });
+  notify(proc, 'notifications/initialized');
+  return init;
+}
+
+const toolText = res => res.result?.content?.[0]?.text ?? '';
+const structured = res => res.result?.structuredContent ?? {};
+
+async function main() {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-verify-v2-'));
+  fs.mkdirSync(path.join(workspace, 'memory'), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, 'memory', 'SOUL.md'),
+    '---\ntype: memory\ndescription: seed identity\n---\nI am a test agent.\n',
+  );
+
+  console.log('\nvessel-vault V2 — MCP write-path verification');
+  console.log(`workspace: ${workspace}\n`);
+
+  // ── Phase A: writable server ────────────────────────────────────────────────
+  const proc = startServer(workspace, { writable: true });
+
+  console.log('1. Handshake (--writable)');
+  const init = await handshake(proc, 'verify-v2');
+  assert('server name is vault-mcp', init.result?.serverInfo?.name, v => v === 'vault-mcp');
+
+  console.log('\n2. write_vault_file registered');
+  const tools = (await call(proc, 'tools/list')).result?.tools ?? [];
+  assert('tool registered: write_vault_file', tools.map(t => t.name), v => v.includes('write_vault_file'));
+
+  console.log('\n3. Create a new file');
+  const created = await call(proc, 'tools/call', {
+    name: 'write_vault_file',
+    arguments: { path: 'memory/NOTES.md', content: '---\ntype: memory\ndescription: notes\n---\nhello\n', reason: 'seed notes' },
+  });
+  assert('write succeeded (not error)', created.result?.isError, v => !v);
+  assert('write returned a scheme-tagged hash', structured(created).hash, v => typeof v === 'string' && v.startsWith('sha256:'));
+
+  console.log('\n4. Read it back — content changed, hash round-trips');
+  const read1 = await call(proc, 'tools/call', { name: 'read_vault_file', arguments: { path: 'memory/NOTES.md' } });
+  assert('content reflects the write', toolText(read1), v => v.includes('hello'));
+  assert('read exposes a hash', structured(read1).hash, v => typeof v === 'string' && v.startsWith('sha256:'));
+  assert('read hash equals write hash', structured(read1).hash, v => v === structured(created).hash);
+
+  console.log('\n5. Freshness — new file appears in the tree');
+  const tree = JSON.parse(toolText(await call(proc, 'tools/call', { name: 'get_vault_tree', arguments: {} })));
+  assert('NOTES.md present in tree', JSON.stringify(tree), v => v.includes('NOTES.md'));
+
+  console.log('\n6. Conditional write — stale baseHash is rejected');
+  const staleHash = structured(read1).hash;
+  // Overwrite underneath, then retry with the now-stale hash.
+  await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/NOTES.md', content: 'changed underneath\n', baseHash: staleHash } });
+  const conflict = await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/NOTES.md', content: 'clobber\n', baseHash: staleHash } });
+  assert('stale write returns isError', conflict.result?.isError, v => v === true);
+  assert('error code is precondition_failed', toolText(conflict), v => v.includes('precondition_failed'));
+
+  console.log('\n7. Blocklist holds on stdio');
+  const env = await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: '.env', content: 'SECRET=1' } });
+  assert('.env write is blocked', toolText(env), v => v.includes('blocked') && env.result?.isError);
+  const oc = await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: '.openclaw/state.json', content: '{}' } });
+  assert('.openclaw write is blocked', toolText(oc), v => v.includes('blocked') && oc.result?.isError);
+
+  console.log('\n8. Traversal rejected');
+  const trav = await call(proc, 'tools/call', { name: 'write_vault_file', arguments: { path: '../escaped.txt', content: 'x' } });
+  assert('traversal returns path_traversal', toolText(trav), v => v.includes('path_traversal') && trav.result?.isError);
+  assert('nothing written outside root', fs.existsSync(path.join(path.dirname(workspace), 'escaped.txt')), v => v === false);
+
+  proc.kill();
+
+  // ── Phase B: read-only default refuses writes ────────────────────────────────
+  console.log('\n9. Read-only default (no --writable) refuses writes');
+  const ro = startServer(workspace, { writable: false });
+  await handshake(ro, 'verify-v2-ro');
+  const refused = await call(ro, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/X.md', content: 'nope' } });
+  assert('write returns not_writable', toolText(refused), v => v.includes('not_writable') && refused.result?.isError);
+  assert('file was not created', fs.existsSync(path.join(workspace, 'memory', 'X.md')), v => v === false);
+  ro.kill();
+
+  // ── Summary ───────────────────────────────────────────────────────────────
+  fs.rmSync(workspace, { recursive: true, force: true });
+  const passed = results.filter(r => r.ok).length;
+  const failed = results.filter(r => !r.ok);
+  console.log(`\n${'─'.repeat(48)}`);
+  console.log(`${passed}/${results.length} assertions passed`);
+  if (failed.length) {
+    console.log('\nFailed:');
+    for (const f of failed) console.log(`  ✗ ${f.label}: ${f.detail}`);
+    process.exit(1);
+  } else {
+    console.log('All assertions passed. V2 write path verified.\n');
+  }
+}
+
+main().catch(err => {
+  console.error('\nFatal:', err.message);
+  process.exit(1);
+});
