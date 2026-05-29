@@ -87,7 +87,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 
 ## Status
 
-Alpha. V1 (read-only observability) and V2 (editable identity — opt-in writes, validation, conditional writes, audit log, structured editors in both UIs) are complete. The HTTP REST surface and MCP tool names are stable. The schema (`agent-schema-v1`) is provisional until a second runtime adapter contributed from outside this repo lands.
+Alpha. V1 (read-only observability) and V2 (editable identity — opt-in writes, validation, conditional writes, audit log, structured editors in both UIs) are implemented and covered by automated tests (unit, end-to-end, and CI). **Manual end-to-end verification — exercising the editors in a real browser and against a live agent — is still pending.** The HTTP REST surface and MCP tool names are stable. The schema (`agent-schema-v1`) is provisional until a second runtime adapter contributed from outside this repo lands.
 
 Vault is sponsored by [Vessel](https://vesselofone.com), which uses it to render every customer's agent files in Studio. The Vessel monorepo is the canonical first consumer; everything Vessel needs from vault is what an external developer adding vault to their own agent will need.
 
