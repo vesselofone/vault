@@ -31,6 +31,12 @@ export type VaultIndex = z.infer<typeof vaultIndexSchema>;
 export interface RuntimeAdapter {
   readonly runtimeId: RuntimeId;
   readonly workspaceRoot: string;
+  // Workspace-relative path prefixes the adapter declares immutable — runtime
+  // control/state dirs that vault must never write to (e.g. OpenClaw's session
+  // run dirs, Hermes' .hermes). This is how "anywhere the adapter declares
+  // immutable" is realized without per-runtime core changes: a per-adapter
+  // constant layered into the write blocklist (see paths.ts isWriteBlocked).
+  readonly immutablePaths?: readonly string[];
   listFiles(): Promise<AdapterFile[]>;
 }
 

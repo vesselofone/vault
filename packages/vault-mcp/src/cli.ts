@@ -25,8 +25,12 @@ function usage(): void {
 
 Commands:
   serve  --workspace <path> [--runtime openclaw|hermes] [--agent-id <id>]
-         [--http-port <port>] [--no-ui]
+         [--http-port <port>] [--no-ui] [--writable]
            Start the MCP server on stdio (default) or HTTP (when --http-port is set).
+
+           Writes are OFF by default. Pass --writable (or VAULT_WRITABLE=true)
+           to enable the write surface. Under Docker also mount the workspace
+           :rw — otherwise writes fail with a read-only hint.
 
            Each flag falls back to an env var, then a default — so the Docker
            image runs from -e alone with no command override:
@@ -129,7 +133,14 @@ async function main(): Promise<void> {
     // stale window short so a poll-triggered request sees recent changes.
     // VAULT_STALE_MS overrides; default 5s for HTTP, longer for stdio
     // (set further below when we know which transport we're starting).
-    const config: { agentId: string; workspaceRoot: string; runtime: 'openclaw' | 'hermes'; staleMs?: number } = { agentId, workspaceRoot, runtime };
+    // Writes are opt-in and OFF by default (invariant #3). Enabling them is a
+    // deliberate act: this flag/env AND (under Docker) a :rw mount.
+    const writable =
+      flags['writable'] === 'true' ||
+      process.env['VAULT_WRITABLE'] === 'true' ||
+      process.env['VAULT_WRITABLE'] === '1';
+
+    const config: { agentId: string; workspaceRoot: string; runtime: 'openclaw' | 'hermes'; staleMs?: number; writable?: boolean } = { agentId, workspaceRoot, runtime, writable };
 
     const httpPortStr = flags['http-port'] ?? process.env['VAULT_HTTP_PORT'];
     if (httpPortStr) {

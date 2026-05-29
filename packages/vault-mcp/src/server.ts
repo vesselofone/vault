@@ -5,8 +5,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import {
   VaultIndexer,
+  VaultWriter,
   OpenClawAdapter,
   HermesAdapter,
+  isReadBlocked,
 } from '@vessel/vault-index';
 
 export const VAULT_VERSION = '0.1.0';
@@ -18,6 +20,9 @@ export interface VaultServerConfig {
   workspaceRoot: string;
   runtime: 'openclaw' | 'hermes';
   staleMs?: number;
+  // Write surface opt-in (invariant #3). Default false — writes refused before
+  // any path resolution. Write routes/tools land in M2/M5; the seam is here.
+  writable?: boolean;
 }
 
 export interface HttpServerOptions {
@@ -28,11 +33,9 @@ export interface HttpServerOptions {
   serveUi?: boolean;
 }
 
-const BLOCKED_PATHS = new Set(['.env', '.env.local', '.env.production', 'credentials']);
-function isBlocked(p: string): boolean {
-  const first = p.split('/')[0] ?? '';
-  return BLOCKED_PATHS.has(first) || BLOCKED_PATHS.has(p);
-}
+// Blocklist is shared with the write path via @vessel/vault-index's paths.ts —
+// single source of truth (invariants #2/#4). Read routes use the read blocklist.
+const isBlocked = isReadBlocked;
 
 function makeAdapter(config: VaultServerConfig) {
   return config.runtime === 'hermes'
@@ -47,6 +50,12 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
     config.agentId,
     config.staleMs !== undefined ? { staleMs: config.staleMs } : {}
   );
+
+  // Both transports invoke the same write core (no second source of truth),
+  // exactly as they share the indexer. Write tools register in M2; the wiring
+  // lands here so the writer's lifecycle matches the indexer's.
+  const writer = new VaultWriter(indexer, adapter, { writable: config.writable ?? false });
+  void writer; // write tools registered in M2/M5
 
   const server = new McpServer({
     name: 'vault-mcp',
@@ -226,6 +235,10 @@ export function createHttpServer(
     config.agentId,
     config.staleMs !== undefined ? { staleMs: config.staleMs } : {}
   );
+  // Same write core as the stdio transport. HTTP write routes (PUT /vault/file
+  // etc.) land in M5; the seam is wired here.
+  const writer = new VaultWriter(indexer, adapter, { writable: config.writable ?? false });
+  void writer; // write routes registered in M5
 
   return http.createServer(async (req, res) => {
     const origin = req.headers.origin;

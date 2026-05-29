@@ -8,6 +8,10 @@ const SKIP_FILES = new Set(['.env', '.env.local']);
 export class HermesAdapter implements RuntimeAdapter {
   readonly runtimeId = 'hermes' as const;
   readonly workspaceRoot: string;
+  // Hermes control dir is runtime-owned. The synthetic db/memories.jsonl is
+  // additionally guarded in the writer (its absPath is __sqlite__:, never a
+  // real file), so the SQLite store can't be written through the file API.
+  readonly immutablePaths = ['.hermes', 'db/memories.jsonl'] as const;
 
   constructor(workspaceRoot: string) {
     this.workspaceRoot = path.resolve(workspaceRoot);
