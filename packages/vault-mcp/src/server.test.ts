@@ -160,6 +160,18 @@ describe('createHttpServer — embedded UI', () => {
     expect(body).toContain('vault_auth_token');
   });
 
+  it('embedded UI includes the settings panel + type-filter contract', async () => {
+    const res = await fetch(`${baseUrl}/`);
+    const body = await res.text();
+    expect(body).toContain('id="settings"');
+    expect(body).toContain('id="settings-panel"');
+    expect(body).toContain('vault_enabled_types');
+    // All 7 types should be addressable by the settings UI.
+    for (const t of ['memory', 'skill', 'session', 'canvas', 'cron', 'config', 'other']) {
+      expect(body).toContain(`'${t}'`);
+    }
+  });
+
   it('serves the same UI at /index.html', async () => {
     const res = await fetch(`${baseUrl}/index.html`);
     expect(res.status).toBe(200);

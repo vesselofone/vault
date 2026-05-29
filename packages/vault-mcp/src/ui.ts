@@ -159,6 +159,45 @@ const UI_HTML = `<!doctype html>
   .badge.cron { background: var(--cron); color: var(--aether); }
   .badge.config { background: var(--config); color: var(--aether); }
   .badge.other { background: var(--other); color: var(--aether); }
+  /* Settings popover — anchored to the gear button in the header. */
+  .settings-panel {
+    position: absolute;
+    top: 44px; right: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+    min-width: 220px;
+    z-index: 20;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  }
+  .settings-panel.hidden { display: none; }
+  .settings-section { display: flex; flex-direction: column; gap: 4px; }
+  .settings-label {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--fg-dim); padding-bottom: 4px;
+  }
+  .settings-row {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; cursor: pointer; padding: 3px 0;
+    user-select: none;
+  }
+  .settings-row input[type="checkbox"] {
+    accent-color: var(--accent);
+    margin: 0;
+  }
+  .settings-row .swatch { width: 8px; height: 8px; border-radius: 50%; }
+  .settings-row span:last-child { color: var(--fg); }
+  .settings-actions {
+    display: flex; justify-content: flex-end;
+    margin-top: 10px; padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .settings-actions button {
+    background: transparent; border: 1px solid var(--border); color: var(--fg-dim);
+    padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 11px;
+  }
+  .settings-actions button:hover { color: var(--fg); border-color: var(--fg-dim); }
 </style>
 </head>
 <body>
@@ -167,12 +206,14 @@ const UI_HTML = `<!doctype html>
   <span class="meta" id="meta">v__VAULT_VERSION__ · __SCHEMA_VERSION__</span>
   <input type="text" id="search" placeholder="Search files...">
   <button id="refresh" title="Re-index workspace">↻ Refresh</button>
+  <button id="settings" title="Settings">⚙</button>
   <button id="logout" title="Forget token">Log out</button>
   <span class="status">
     <span class="dot" id="status-dot"></span>
     <span id="status-text">connecting…</span>
   </span>
 </header>
+<div id="settings-panel" class="settings-panel hidden"></div>
 <main>
   <aside id="sidebar"><div class="loading">Loading…</div></aside>
   <section id="viewer">
@@ -211,6 +252,55 @@ const UI_HTML = `<!doctype html>
   let selectedPath = null;
   let searchTimer = null;
   let allEntries = [];
+
+  // Settings — type filter. Defaults to all enabled. Persists in localStorage
+  // so a user's preferred view survives reloads.
+  const ENABLED_TYPES_KEY = 'vault_enabled_types';
+  const storedTypes = localStorage.getItem(ENABLED_TYPES_KEY);
+  let enabledTypes = new Set(storedTypes ? storedTypes.split(',').filter(Boolean) : TYPE_ORDER);
+
+  function saveEnabledTypes() {
+    localStorage.setItem(ENABLED_TYPES_KEY, Array.from(enabledTypes).join(','));
+  }
+
+  function toggleType(type) {
+    if (enabledTypes.has(type)) enabledTypes.delete(type);
+    else enabledTypes.add(type);
+    saveEnabledTypes();
+    renderTree(allEntries);
+    renderSettings();
+  }
+
+  function resetTypes() {
+    enabledTypes = new Set(TYPE_ORDER);
+    saveEnabledTypes();
+    renderTree(allEntries);
+    renderSettings();
+  }
+
+  function renderSettings() {
+    const panel = $('settings-panel');
+    if (!panel) return;
+    panel.innerHTML =
+      '<div class="settings-section">'
+      + '<div class="settings-label">File types shown</div>'
+      + TYPE_ORDER.map((t) =>
+          '<label class="settings-row">'
+          + '<input type="checkbox" data-type="' + t + '"'
+          + (enabledTypes.has(t) ? ' checked' : '') + '>'
+          + '<span class="swatch ' + t + '"></span>'
+          + '<span>' + TYPE_LABEL[t] + '</span>'
+          + '</label>'
+        ).join('')
+      + '</div>'
+      + '<div class="settings-actions">'
+      + '<button id="settings-reset">Reset</button>'
+      + '</div>';
+    panel.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', () => toggleType(cb.dataset.type));
+    });
+    panel.querySelector('#settings-reset').addEventListener('click', resetTypes);
+  }
 
   function authHeaders() {
     return token ? { Authorization: 'Bearer ' + token } : {};
@@ -261,7 +351,7 @@ const UI_HTML = `<!doctype html>
     });
 
     const html = TYPE_ORDER
-      .filter((t) => grouped[t].length)
+      .filter((t) => enabledTypes.has(t) && grouped[t].length)
       .map((t) => {
         const items = grouped[t]
           .sort((a, b) => a.path.localeCompare(b.path))
@@ -364,6 +454,25 @@ const UI_HTML = `<!doctype html>
       await fetch('/vault/refresh', { method: 'POST', headers: authHeaders() });
       await loadTree();
     } catch {}
+  });
+
+  $('settings').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const panel = $('settings-panel');
+    if (panel.classList.contains('hidden')) {
+      renderSettings();
+      panel.classList.remove('hidden');
+    } else {
+      panel.classList.add('hidden');
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const panel = $('settings-panel');
+    const btn = $('settings');
+    if (panel && !panel.classList.contains('hidden') && !panel.contains(e.target) && e.target !== btn) {
+      panel.classList.add('hidden');
+    }
   });
 
   $('logout').addEventListener('click', () => {
