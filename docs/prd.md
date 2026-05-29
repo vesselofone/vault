@@ -11,6 +11,8 @@ This document describes what vault ships, in phases. Each phase is independently
 | Runtime author | A drop-in identity layer for my runtime; an adapter interface to plug into. |
 | Tool builder | A stable schema and wire protocol to target without per-runtime work. |
 
+The end-to-end journey for each audience — what they do today and what each phase below unlocks for them — is documented in [getting-started.md](getting-started.md).
+
 ## V1 — Read-only observability *(shipping)*
 
 Goal: any user can see the files that shape their agent's behavior, in human terms, without SSH or filesystem literacy.
@@ -84,20 +86,30 @@ Goal: a user can export their agent as a single portable file and re-import it l
 - Bundle includes: `memory`, `skill`, `config`, `cron`. Bundle excludes: `session` (runtime history, not identity).
 - Same-runtime round-trip is lossless: export from OpenClaw, import into a fresh OpenClaw vessel, every file lands at the same path with the same frontmatter.
 - UI: Export button on the embedded UI and Studio card. Import is drag-and-drop.
+- **Untrusted import.** `POST /vault/import` and the drag-and-drop UI accept files from anyone. Every bundle is treated as hostile: reject path-traversal / zip-slip entries, cap uncompressed size and entry count against decompression bombs, validate `manifest.json` against `agent-schema-v1`, and extract into a staging dir that is checked before anything lands in the workspace. See the [bundle-import threat model](architecture.md#security-model).
+
+**Export destinations (phased)**
+
+- **V3:** local folder download (always free, always available — the exit that keeps vault honest).
+- **Later phases:** push an `.agent` bundle directly to **GitHub** (a repo / release) and **Google Drive**. These widen the free, self-owned export options and deliberately reduce dependence on Vessel-hosted storage — an explicit trust investment in the open-source community, traded against captive-storage revenue. (Vessel-hosted storage in V3.5a remains the *managed* option for users who want sync, versioning, and cross-agent import.)
 
 **Out of scope for V3**
 
 - Cross-runtime import (V4).
-- Hosted cloud backup (V3.5a).
+- Hosted cloud backup and cross-instance import (V3.5a).
+- Git / Google Drive export destinations (later phase).
 - Git workspace integration (V3.5b).
 
-## V3.5a — Vessel-hosted bundle backup
+## V3.5a — Vessel-hosted storage and cross-agent import
 
-Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage, restore it from any device, version it across time. This is the revenue product the user always retains an exit from (the local `.agent` download from V3 stays free forever).
+Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage, restore it from any device, version it across time, and **import it into a *different* agent** — stand up a fresh agent anywhere, add vault, and pull a stored identity back in. This is the revenue product the user always retains an exit from (the local `.agent` download from V3 stays free forever).
+
+This is where the [capture → portability → hosted storage](vision.md#the-vessel-vault-service) arc pays off as a business: the cross-instance round trip (export from vault A → Vessel storage → import into vault B) is the thing users pay to make effortless across machines and devices.
 
 **Scope (vault repo)**
 
 - `vault backup --to vessel` CLI helper that authenticates against the Vessel API and uploads the current bundle.
+- `vault restore --from vessel <bundle-id>` (and the existing `POST /vault/import`) to pull a stored bundle into a fresh workspace — the import side of the round trip.
 - Optional periodic backup via cron / systemd.
 
 **Scope (Vessel monorepo — out of this repo)**
@@ -105,7 +117,8 @@ Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage,
 - Storage backend (R2 / S3 / GCS).
 - Versioning + retention (free tier: 5 most recent backups; paid: configurable).
 - Restore endpoint that streams an `.agent` bundle back.
-- Studio UI for "Backups" — list, download, restore.
+- **Upload security.** Bundles arrive from anywhere and *will* be hostile — malware in bundles, decompression bombs, path-traversal entries. Uploads are virus-scanned and validated (same threat model as the sidecar's [untrusted import](#v3--portable-identity-the-agent-format)) before they enter storage or are served back for import. Never trust a stored bundle just because it is stored.
+- Studio UI for "Backups & Import" — list, download, restore, and import a stored bundle into another connected agent.
 
 **Pricing direction (TBD)**
 
@@ -114,7 +127,7 @@ Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage,
 
 **Why this exists and is honest**
 
-The `.agent` format is open and the local download is always free. Users can keep their bundles on a USB stick, Google Drive, S3, anywhere. Vessel-hosted backup is *better* (sync, versioning, restore from any device) — that is what people pay for. Vault is not the lock-in mechanism; Vessel-hosted backup is a premium service alongside it.
+The `.agent` format is open and the local download is always free. Users can keep their bundles on a USB stick, Google Drive, S3, anywhere — and in later phases vault exports *natively* to GitHub and Google Drive (see V3 export destinations), so the free, self-owned path keeps getting better, not worse. That deliberately dilutes captive-storage revenue, and we accept the trade: every credible exit is trust banked with the open-source community. Vessel-hosted storage is *better* (sync, versioning, restore from any device, cross-agent import) — that is what people pay for. Vault is not the lock-in mechanism; the hosted service is a premium layer alongside it that has to win on merit.
 
 ## V3.5b — Git workspace integration (developer power feature)
 
@@ -136,10 +149,6 @@ Goal: developers who already use git treat the agent workspace as a git repo. Va
 - Vessel-hosted backup = managed snapshots.
 
 A serious user lives in all three. Vault makes them visible to non-developers via the UI without replacing git.
-
-## V4 — Cross-runtime portability and live observability
-
-Goal: import an agent across runtimes through explicit translators, and watch the file system change in real time.
 
 ## V4 — Cross-runtime portability and live observability
 

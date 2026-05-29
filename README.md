@@ -10,6 +10,26 @@ Agents have an identity, but today it's illegible to humans, locked inside one r
 
 See [docs/vision.md](docs/vision.md) for the full thesis.
 
+## Capture → portability → hosted storage
+
+Vault's thesis becomes a product through one arc, in two parts:
+
+- **The open-source sidecar** (this repo, MIT) — **captures** an agent's identity from its live workspace and makes it **portable** as a single open `.agent` file you own. No account, no lock-in. Export to a local folder today; to GitHub and Google Drive in later phases.
+- **The Vessel-hosted layer** (storage + UI on `vesselofone.com`) — the optional, paid service: connect any agent, **export** its `.agent` bundle into secure managed storage, and **import** it into a *different* agent on another machine or runtime. One console for every agent you own.
+
+The format stays open and the local download stays free, so you can always walk away with your bundle — the hosted layer earns its keep by being *better* (sync, versioning, cross-agent import), not by trapping you. See [The Vessel Vault service](docs/vision.md#the-vessel-vault-service).
+
+## How you run it
+
+Vault is a **sidecar you run, not a library you link into your app**. Your code talks to a vault *process* over a wire protocol, so the consumer can be in any language — only vault itself is Node.
+
+- **Run it** — `docker run … ghcr.io/vesselofone/vault` or `npx @vessel/vault-mcp serve …`. Nothing gets installed into your codebase.
+- **Or have an MCP client spawn it** — Claude Desktop / Cursor launch it on demand over stdio.
+- **Talk to it from anything** — call the HTTP REST API from Python, Go, curl, a browser, anywhere.
+- **`npm install` only if** you're a Node host embedding the raw indexer (`@vessel/vault-index`) — the exception, not the path.
+
+See [docs/architecture.md](docs/architecture.md#distribution-and-consumption-model) for the full model.
+
 ## Install
 
 Three shapes — same binary, same data model.
@@ -21,13 +41,13 @@ docker run -d \
   -v ~/.openclaw/workspace:/workspace:ro \
   -p 127.0.0.1:18791:18791 \
   -e VAULT_AUTH_TOKEN=$(openssl rand -hex 32) \
-  ghcr.io/vesselofone/vault:latest
+  ghcr.io/vesselofone/vault:v0.1.0
 ```
 
 **npm (for local agents, MCP clients, and CI)**
 
 ```bash
-npx @vessel/vault-mcp serve --workspace ~/.agent --runtime generic
+npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime openclaw
 ```
 
 **MCP stdio (Claude Desktop, Cursor, any MCP-aware client)**
@@ -49,13 +69,15 @@ npx @vessel/vault-mcp serve --workspace ~/.agent --runtime generic
 - **HTTP REST**: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`
 - **BM25 search** over the agent's files with SQLite FTS5
 - **Type-aware view**: files are grouped as `memory`, `skill`, `session`, `canvas`, `cron`, `config`, `other`
-- **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small interface
-- **Embedded UI** (planned, V1.1): the same Docker image serves a static React file browser at `/`
+- **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small `RuntimeAdapter` interface
+- **Embedded UI**: the same process serves an HTML file browser at `GET /` and `/vault/ui`, with a settings panel and file-type filter
+- **React component** (planned, V1.1): `@vessel/vault-ui-react` for embedding the same browser in any host app
 
 ## Documentation
 
 | Doc | What it covers |
 |---|---|
+| [docs/getting-started.md](docs/getting-started.md) | Three user journeys (non-technical user, self-hosting developer, Vessel customer) — what works today vs. what's coming |
 | [docs/vision.md](docs/vision.md) | Why vault exists and what success looks like |
 | [docs/prd.md](docs/prd.md) | Capability phases V1–V5, scope, non-goals |
 | [docs/architecture.md](docs/architecture.md) | Components, contracts, security model, extension points |
