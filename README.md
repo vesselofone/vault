@@ -70,8 +70,8 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 - **BM25 search** over the agent's files with SQLite FTS5
 - **Type-aware view**: files are grouped as `memory`, `skill`, `session`, `canvas`, `cron`, `config`, `other`
 - **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small `RuntimeAdapter` interface
-- **Embedded UI**: the same process serves an HTML file browser at `GET /` and `/vault/ui`, with a settings panel and file-type filter
-- **React component** (planned, V1.1): `@vessel/vault-ui-react` for embedding the same browser in any host app
+- **Embedded UI**: the same process serves an HTML file browser at `GET /` and `/vault/ui`, with a settings panel and file-type filter, that live-updates as the agent works
+- **React component**: `@vessel/vault-ui-react` — `<VaultCard endpoint token />` for embedding the browser in any React host (Studio, dashboards), themeable via CSS variables
 
 ## Documentation
 
