@@ -27,6 +27,20 @@ Every file in a workspace is classified into exactly one type. Classification is
 
 Files declared `other` are visible in the tree and searchable but receive no schema enforcement.
 
+## What the bundle captures
+
+The export bundle aims to hold the agent's *declarative identity* — the part that travels. The inclusion rule is one test:
+
+> A file belongs in the bundle if it **deterministically shapes the agent's behavior**, is **user- or runtime-owned**, and is **safe and portable**.
+
+That rule resolves the grey areas:
+
+- **In:** `memory`, `skill`, `cron`, and `config` that shapes behavior (model choice, channels, settings, privacy rules, tool/MCP wiring). As the classifier matures, configuration that currently falls to `other` should be reclassified into `config` rather than silently dropped.
+- **Out — secrets, always.** Credentials, API keys, tokens, `.env*`, and anything under `credentials/` are **never** written to a bundle, regardless of classification. Export captures *that* an integration exists, never its secret value. A portable file is assumed to be shared; a bundle that leaks a key is a breach. This is the export-side twin of the [import threat model](architecture.md#security-model).
+- **Out — regenerable or non-identity:** the FTS index, caches, SQLite WAL/SHM sidecars, and `session` history (runtime history, not identity).
+
+**Runtime-specific configuration** that does shape behavior but only means something to one runtime goes in the `metadata.<runtimeId>` block (see the [frontmatter contract](#frontmatter-contract), rule 4), not in the portable body. This keeps same-runtime restore lossless while keeping cross-runtime honest: a translator handles or explicitly declines the namespaced block instead of pretending it ported.
+
 ## Frontmatter contract
 
 Every recognized file *should* start with YAML frontmatter:

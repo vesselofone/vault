@@ -39,11 +39,13 @@ workspace on disk      ← the runtime owns this; the source of truth
 
 The **round trip is the payoff**: export from one vault, import into another. Your agent's identity becomes a file you carry between runtimes, machines, and tools — not a tenant you rent from whoever hosts it this week.
 
-### Why this is the moat, and why it stays honest
+Moving between self-hosted and Vessel-hosted is a user *option* in both directions, never a requirement. You can run vault entirely on your own and stay there; you can migrate a self-hosted agent into Vessel hosting later; you can connect a self-hosted vault to Vessel's console without moving it; and you can always export back out. The same open `.agent` format powers the way in and the way out — the door out is the same size as the door in.
 
-The format is open and the local `.agent` download is always free — so vault is never the lock-in mechanism. What people pay for is the hosted layer being *better*: sync, versioning, restore-from-any-device, cross-agent import, and a single UI for every agent you own. You can always walk away with your bundle; the service earns its keep by being worth staying for. This is plain open-core — the protocol is free, the managed service is paid.
+### Open by default
 
-We lean *into* that openness rather than fight it. Export targets widen over the phases: the local folder download first, then **GitHub** and **Google Drive** as destinations a user can send their `.agent` bundle to directly. That deliberately dilutes the captive-storage revenue — and that is the point. Every credible exit we ship is trust we earn with the open-source community, and trust is what makes the *better* hosted experience something people choose rather than something they're cornered into. The moat is being the best place to keep an agent, not the only place.
+The format is open and the local `.agent` download is always free — vault is never a lock-in. The optional Vessel-hosted layer adds convenience (sync, versioning, restore-from-any-device, cross-agent import, and a single UI for every agent you own); it is a paid service *alongside* the free, self-owned path, not a gate in front of it. This is plain open-core: the protocol and the sidecar are MIT and free; the managed hosting is the paid product.
+
+The self-owned export options widen over the phases — the local folder download first, then **GitHub** and **Google Drive** as destinations you can send an `.agent` bundle to directly — so the free path keeps improving over time, not just the paid one. You can always walk away with your bundle.
 
 ### Untrusted by default
 

@@ -83,7 +83,8 @@ Goal: a user can export their agent as a single portable file and re-import it l
 
 - New endpoints: `GET /vault/export` (returns an `.agent` bundle), `POST /vault/import` (accepts one).
 - Bundle contents: `manifest.json` (schema version, source runtime, timestamp, content list with sha256 hashes) + the files themselves under their canonical paths.
-- Bundle includes: `memory`, `skill`, `config`, `cron`. Bundle excludes: `session` (runtime history, not identity).
+- Bundle includes: `memory`, `skill`, `config`, `cron`. Bundle excludes: `session` (runtime history, not identity). The inclusion rule — *deterministically shapes behavior, user/runtime-owned, safe and portable* — is specified in [what the bundle captures](agent-format.md#what-the-bundle-captures).
+- **No secrets on export.** Credentials, tokens, `.env*`, and `credentials/` are never written to a bundle, regardless of classification. Export records *that* an integration exists, not its secret value. A bundle is assumed shareable.
 - Same-runtime round-trip is lossless: export from OpenClaw, import into a fresh OpenClaw vessel, every file lands at the same path with the same frontmatter.
 - UI: Export button on the embedded UI and Studio card. Import is drag-and-drop.
 - **Untrusted import.** `POST /vault/import` and the drag-and-drop UI accept files from anyone. Every bundle is treated as hostile: reject path-traversal / zip-slip entries, cap uncompressed size and entry count against decompression bombs, validate `manifest.json` against `agent-schema-v1`, and extract into a staging dir that is checked before anything lands in the workspace. See the [bundle-import threat model](architecture.md#security-model).
@@ -91,7 +92,7 @@ Goal: a user can export their agent as a single portable file and re-import it l
 **Export destinations (phased)**
 
 - **V3:** local folder download (always free, always available — the exit that keeps vault honest).
-- **Later phases:** push an `.agent` bundle directly to **GitHub** (a repo / release) and **Google Drive**. These widen the free, self-owned export options and deliberately reduce dependence on Vessel-hosted storage — an explicit trust investment in the open-source community, traded against captive-storage revenue. (Vessel-hosted storage in V3.5a remains the *managed* option for users who want sync, versioning, and cross-agent import.)
+- **Later phases:** push an `.agent` bundle directly to **GitHub** (a repo / release) and **Google Drive**. These widen the free, self-owned export options so a user is never dependent on Vessel-hosted storage. (Vessel-hosted storage in V3.5a remains the *managed* option for users who want sync, versioning, and cross-agent import.)
 
 **Out of scope for V3**
 
@@ -102,9 +103,9 @@ Goal: a user can export their agent as a single portable file and re-import it l
 
 ## V3.5a — Vessel-hosted storage and cross-agent import
 
-Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage, restore it from any device, version it across time, and **import it into a *different* agent** — stand up a fresh agent anywhere, add vault, and pull a stored identity back in. This is the revenue product the user always retains an exit from (the local `.agent` download from V3 stays free forever).
+Goal: a logged-in user can save their `.agent` bundle to Vessel-managed storage, restore it from any device, version it across time, and **import it into a *different* agent** — stand up a fresh agent anywhere, add vault, and pull a stored identity back in. This is an optional paid Vessel service; the local `.agent` download from V3 stays free forever, so the user always retains an exit.
 
-This is where the [capture → portability → hosted storage](vision.md#the-vessel-vault-service) arc pays off as a business: the cross-instance round trip (export from vault A → Vessel storage → import into vault B) is the thing users pay to make effortless across machines and devices.
+This is where the [capture → portability → hosted storage](vision.md#the-vessel-vault-service) arc becomes a managed product: the cross-instance round trip (export from vault A → Vessel storage → import into vault B) made effortless across machines and devices.
 
 **Scope (vault repo)**
 
@@ -115,19 +116,18 @@ This is where the [capture → portability → hosted storage](vision.md#the-ves
 **Scope (Vessel monorepo — out of this repo)**
 
 - Storage backend (R2 / S3 / GCS).
-- Versioning + retention (free tier: 5 most recent backups; paid: configurable).
+- Versioning + retention (limits defined by Vessel).
 - Restore endpoint that streams an `.agent` bundle back.
 - **Upload security.** Bundles arrive from anywhere and *will* be hostile — malware in bundles, decompression bombs, path-traversal entries. Uploads are virus-scanned and validated (same threat model as the sidecar's [untrusted import](#v3--portable-identity-the-agent-format)) before they enter storage or are served back for import. Never trust a stored bundle just because it is stored.
 - Studio UI for "Backups & Import" — list, download, restore, and import a stored bundle into another connected agent.
 
-**Pricing direction (TBD)**
+**Commercial terms**
 
-- Free tier: up to 5 backups per agent, 100MB per bundle, 30-day retention.
-- Paid tier: unlimited backups, larger bundles, indefinite retention, scheduled cron backups.
+Vessel-hosted storage is an optional paid service; the local `.agent` export from V3 is free forever. Tier and limit definitions are owned by Vessel and tracked outside this repository.
 
-**Why this exists and is honest**
+**Why this stays open**
 
-The `.agent` format is open and the local download is always free. Users can keep their bundles on a USB stick, Google Drive, S3, anywhere — and in later phases vault exports *natively* to GitHub and Google Drive (see V3 export destinations), so the free, self-owned path keeps getting better, not worse. That deliberately dilutes captive-storage revenue, and we accept the trade: every credible exit is trust banked with the open-source community. Vessel-hosted storage is *better* (sync, versioning, restore from any device, cross-agent import) — that is what people pay for. Vault is not the lock-in mechanism; the hosted service is a premium layer alongside it that has to win on merit.
+The `.agent` format is open and the local download is always free. Users can keep their bundles on a USB stick, Google Drive, S3, anywhere — and in later phases vault exports *natively* to GitHub and Google Drive (see V3 export destinations), so the free, self-owned path keeps improving over time. Vessel-hosted storage is an optional convenience (sync, versioning, restore from any device, cross-agent import) alongside that free path. Vault is not a lock-in; the open format and the always-available local export guarantee the exit.
 
 ## V3.5b — Git workspace integration (developer power feature)
 
@@ -233,7 +233,7 @@ The **identity primitive** is the `vault-id`. For Pattern A it equals the vessel
 - A WebSocket relay. The earlier design used `vault serve --relay` to punch through NAT to a Vessel-controlled relay server. We chose Pattern B's "user-supplied URL" instead because it is cheaper to maintain, lower effort on both sides, and keeps the open-source binary independent of Vessel infrastructure. Self-hosters expose vault their own way (Cloudflare Tunnel, ngrok, their own reverse proxy) and *give us the URL*.
 - Cloudflare-Tunnel-by-default in the vault binary. The user picks their own exposure mechanism. Vault stays focused on being the file-system layer.
 
-The relay rejection is the most important architectural decision in this section: it cuts the V5 server-side complexity by an order of magnitude while preserving the moat (the hosted console + identity portability for self-hosters).
+The relay rejection is the most important architectural decision in this section: it cuts the V5 server-side complexity by an order of magnitude while preserving what matters (the hosted console + identity portability for self-hosters).
 
 ## Non-goals (all phases)
 

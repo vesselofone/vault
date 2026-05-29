@@ -17,7 +17,7 @@ Vault's thesis becomes a product through one arc, in two parts:
 - **The open-source sidecar** (this repo, MIT) — **captures** an agent's identity from its live workspace and makes it **portable** as a single open `.agent` file you own. No account, no lock-in. Export to a local folder today; to GitHub and Google Drive in later phases.
 - **The Vessel-hosted layer** (storage + UI on `vesselofone.com`) — the optional, paid service: connect any agent, **export** its `.agent` bundle into secure managed storage, and **import** it into a *different* agent on another machine or runtime. One console for every agent you own.
 
-The format stays open and the local download stays free, so you can always walk away with your bundle — the hosted layer earns its keep by being *better* (sync, versioning, cross-agent import), not by trapping you. See [The Vessel Vault service](docs/vision.md#the-vessel-vault-service).
+The format stays open and the local download stays free, so you can always walk away with your bundle. The hosted layer is an optional convenience (sync, versioning, cross-agent import), never a gate. Moving between self-hosted and Vessel-hosted is a user option in both directions. See [The Vessel Vault service](docs/vision.md#the-vessel-vault-service).
 
 ## How you run it
 

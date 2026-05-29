@@ -216,3 +216,16 @@ To keep vault's scope tight, three things stay on the consumer side:
 - The `vesselofone.com/vault` multi-agent console and the `relay.vesselofone.com` WebSocket server (V5).
 
 The contract between the two repos is the HTTP REST surface plus the React npm package. If vault changes either, the Vessel monorepo upgrades; nothing about vessel's internals leaks back into vault.
+
+## Vault and Vessel: one-directional coupling
+
+Vessel is the first consumer of vault and integrates with it tightly. The coupling points **one way**, and keeping it that way is a hard design rule:
+
+> **Vessel depends on vault. Vault never depends on Vessel.**
+
+- Vessel may build as much as it wants on vault's stable contract (the HTTP REST surface, the npm package, the `.agent` format). That is encouraged — it is how the open primitive gets proven in production.
+- Vault, run by itself, must deliver its entire value with Vessel switched off: no account, no Vessel API, no outbound calls. The test for any change is simple — *does the standalone sidecar still work with Vessel absent?* If a change makes the answer "no," it does not belong in this repo.
+
+**Moving toward Vessel is a user option, not a dependency.** Vault can hand off to Vessel — `vault backup --to vessel`, `vault register`, or an `.agent` bundle imported into a vessel — but only when the user explicitly invokes it, against a configurable endpoint, and never as a precondition for the sidecar to function. The same open `.agent` format powers the path *into* Vessel and the path back *out*, so the two ramps are symmetric: a self-hoster can migrate into Vessel hosting later, connect a self-hosted vault to Vessel's console without moving it, or export back out at any time.
+
+Anything Vessel-specific — authenticating to the Vessel API, the hosted console, hosted storage, registration — lives behind opt-in flags or in the Vessel monorepo, as enumerated above. This is what lets Vessel be deeply vault-powered while vault stays a standalone, removable, runtime-agnostic tool.
