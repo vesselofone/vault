@@ -19,6 +19,8 @@ export { validateVaultFile } from './validate.js';
 export type { ValidationReport } from './validate.js';
 export { validateFrontmatter, hasContract } from './schemas.js';
 export type { FieldIssue } from './schemas.js';
+export { AuditLog, loadOrCreateKey } from './audit.js';
+export type { AuditEntry, AuditReadResult, AuditAppendInput } from './audit.js';
 export type { VaultEntry, VaultIndex, RuntimeId, FileType, RuntimeAdapter, AdapterFile } from './types.js';
 export type { SearchResult } from './fts.js';
 

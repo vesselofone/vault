@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { VaultIndexer } from './index.js';
 import { VaultWriter } from './writer.js';
 import { VaultWriteError } from './errors.js';
+import { AuditLog } from './audit.js';
 import { OpenClawAdapter } from './adapters/openclaw.js';
 
 function tmpWorkspace(): string {
@@ -235,6 +236,73 @@ describe('VaultWriter schema validation (M3)', () => {
     const res = await writer.write('logs/run.txt', 'anything goes', { actor: 'human' });
     expect(res.bytesWritten).toBeGreaterThan(0);
     expect(fs.readFileSync(path.join(root, 'logs/run.txt'), 'utf8')).toBe('anything goes');
+    indexer.dispose();
+  });
+});
+
+describe('VaultWriter audit (M4)', () => {
+  let root: string;
+  let auditDir: string;
+
+  beforeEach(() => {
+    root = tmpWorkspace();
+    auditDir = tmpWorkspace(); // separate from the workspace so it isn't indexed
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(auditDir, { recursive: true, force: true });
+  });
+
+  function auditWriter(): { writer: VaultWriter; indexer: VaultIndexer } {
+    const adapter = new OpenClawAdapter(root);
+    const indexer = new VaultIndexer(adapter, 'test', { staleMs: 60_000 });
+    const writer = new VaultWriter(indexer, adapter, { writable: true, auditDir });
+    return { writer, indexer };
+  }
+
+  it('records exactly one entry per successful write with actor, hashes, reason', async () => {
+    const { writer, indexer } = auditWriter();
+    const r = await writer.write('notes/a.md', 'v1', { actor: 'human', reason: 'first' });
+
+    const { entries, tamperedAt } = new AuditLog(auditDir).read();
+    expect(tamperedAt).toBeNull();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      seq: 1,
+      actor: 'human',
+      path: 'notes/a.md',
+      beforeHash: null,
+      afterHash: r.afterHash,
+      reason: 'first',
+    });
+    indexer.dispose();
+  });
+
+  it('chains beforeHash to the prior afterHash on overwrite', async () => {
+    const { writer, indexer } = auditWriter();
+    const first = await writer.write('notes/a.md', 'v1', { actor: 'agent' });
+    const second = await writer.write('notes/a.md', 'v2', { actor: 'agent', baseHash: first.afterHash });
+
+    const { entries } = new AuditLog(auditDir).read();
+    expect(entries).toHaveLength(2);
+    expect(entries[1]?.beforeHash).toBe(first.afterHash);
+    expect(entries[1]?.afterHash).toBe(second.afterHash);
+    indexer.dispose();
+  });
+
+  it('writes no audit entry for a rejected write (blocked/validation/precondition)', async () => {
+    const { writer, indexer } = auditWriter();
+    await expect(writer.write('.env', 'x', { actor: 'human' })).rejects.toMatchObject({ code: 'blocked' });
+    await expect(writer.write('memory/SOUL.md', 'no frontmatter', { actor: 'human' }))
+      .rejects.toMatchObject({ code: 'validation_failed' });
+    // One legitimate write, then a stale conditional write that must be rejected.
+    await writer.write('notes/a.md', 'v1', { actor: 'human' });
+    await expect(writer.write('notes/a.md', 'v2', { actor: 'human', baseHash: 'sha256:stale' }))
+      .rejects.toMatchObject({ code: 'precondition_failed' });
+
+    const { entries } = new AuditLog(auditDir).read();
+    expect(entries.map(e => e.path)).toEqual(['notes/a.md']); // only the successful one
     indexer.dispose();
   });
 });

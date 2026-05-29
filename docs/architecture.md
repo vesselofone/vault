@@ -81,6 +81,8 @@ Vault speaks two protocols against the same underlying data:
 
 Both transports invoke the same indexer functions. There is no second source of truth.
 
+**Write actor (V2+).** Every write records who made it, for the audit log (and so V2.5 collaboration drops in). The transport sets the default: **MCP over stdio → `agent`** (process-local, spawned by the runtime, no human bearer token), **bearer-token HTTP → `human`** (the UI/Studio/curl path a person drives). The mapping lives at the server seam, not in the write core, so V2.5 can pass a richer per-actor identity without changing the writer.
+
 ### MCP tools
 
 | Tool | Purpose |

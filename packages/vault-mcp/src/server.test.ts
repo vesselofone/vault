@@ -416,13 +416,23 @@ describe('MCP read_vault_file — structuredContent.hash', () => {
 
 describe('MCP write_vault_file', () => {
   let workspaceDir: string;
+  let stateDir: string;
+  let prevStateDir: string | undefined;
 
   beforeEach(() => {
     workspaceDir = makeWorkspace();
+    // Point the audit log (written by writable servers) at a throwaway dir so
+    // the test never touches the real ~/.vault.
+    stateDir = mkdtempSync(path.join(os.tmpdir(), 'vault-state-'));
+    prevStateDir = process.env['VAULT_STATE_DIR'];
+    process.env['VAULT_STATE_DIR'] = stateDir;
   });
 
   afterEach(() => {
     rmSync(workspaceDir, { recursive: true, force: true });
+    rmSync(stateDir, { recursive: true, force: true });
+    if (prevStateDir === undefined) delete process.env['VAULT_STATE_DIR'];
+    else process.env['VAULT_STATE_DIR'] = prevStateDir;
   });
 
   it('refuses with not_writable when the server is read-only (default)', async () => {

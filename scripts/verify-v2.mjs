@@ -60,10 +60,12 @@ function notify(proc, method, params = {}) {
   proc.stdin.write(encode({ jsonrpc: '2.0', method, params }));
 }
 
-function startServer(workspace, { writable }) {
+function startServer(workspace, { writable, stateDir }) {
   const args = [SERVER, 'serve', '--workspace', workspace, '--agent-id', 'verify-v2'];
   if (writable) args.push('--writable');
-  const proc = spawn(NODE, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  // Keep generated tokens + the audit log out of the real ~/.vault.
+  const env = { ...process.env, VAULT_STATE_DIR: stateDir };
+  const proc = spawn(NODE, args, { stdio: ['pipe', 'pipe', 'pipe'], env });
   proc.stderr.on('data', d => {
     const msg = d.toString().trim();
     if (msg) console.error('  [stderr]', msg);
@@ -107,11 +109,13 @@ async function main() {
     '---\ntype: skill\ndescription: incomplete skill\n---\nbody\n',
   );
 
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-verify-v2-state-'));
+
   console.log('\nvessel-vault V2 — MCP write-path verification');
   console.log(`workspace: ${workspace}\n`);
 
   // ── Phase A: writable server ────────────────────────────────────────────────
-  const proc = startServer(workspace, { writable: true });
+  const proc = startServer(workspace, { writable: true, stateDir });
 
   console.log('1. Handshake (--writable)');
   const init = await handshake(proc, 'verify-v2');
@@ -177,11 +181,23 @@ async function main() {
   const vgood = await call(proc, 'tools/call', { name: 'validate_vault_file', arguments: { path: 'memory/SOUL.md' } });
   assert('validate_vault_file passes a valid memory file', structured(vgood), v => v.valid === true);
 
+  console.log('\n10. Audit log (tamper-evident, actor-aware)');
+  // stdio writes are actor=agent. The log lives under <stateDir>/<agentId>/.
+  const auditPath = path.join(stateDir, 'verify-v2', 'audit.log');
+  const auditLines = fs.existsSync(auditPath)
+    ? fs.readFileSync(auditPath, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+    : [];
+  assert('audit log was written', auditLines, v => v.length > 0);
+  assert('records the NOTES.md write with actor=agent', auditLines, v => v.some(e => e.path === 'memory/NOTES.md' && e.actor === 'agent'));
+  assert('seq is monotonic from 1', auditLines, v => v.every((e, i) => e.seq === i + 1));
+  assert('chain links (prev = previous chainHmac)', auditLines, v => v.every((e, i) => i === 0 || e.prevChainHmac === v[i - 1].chainHmac));
+  assert('no entry for the rejected blocked write', auditLines, v => v.every(e => e.path !== '.env'));
+
   proc.kill();
 
   // ── Phase B: read-only default refuses writes ────────────────────────────────
-  console.log('\n10. Read-only default (no --writable) refuses writes');
-  const ro = startServer(workspace, { writable: false });
+  console.log('\n11. Read-only default (no --writable) refuses writes');
+  const ro = startServer(workspace, { writable: false, stateDir });
   await handshake(ro, 'verify-v2-ro');
   const refused = await call(ro, 'tools/call', { name: 'write_vault_file', arguments: { path: 'memory/X.md', content: 'nope' } });
   assert('write returns not_writable', toolText(refused), v => v.includes('not_writable') && refused.result?.isError);
@@ -190,6 +206,7 @@ async function main() {
 
   // ── Summary ───────────────────────────────────────────────────────────────
   fs.rmSync(workspace, { recursive: true, force: true });
+  fs.rmSync(stateDir, { recursive: true, force: true });
   const passed = results.filter(r => r.ok).length;
   const failed = results.filter(r => !r.ok);
   console.log(`\n${'─'.repeat(48)}`);
