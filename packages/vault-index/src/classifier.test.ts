@@ -58,6 +58,26 @@ describe('inferType — Hermes via adapter rewrites', () => {
   });
 });
 
+describe('inferType — nested under workspace/ subdir (OpenClaw current variant)', () => {
+  // Some live vessels nest identity under workspace/. Verified on
+  // calm-undertow-66d7 after the agent had run for some time.
+  it.each([
+    ['workspace/SOUL.md', 'memory'],
+    ['workspace/AGENTS.md', 'memory'],
+    ['workspace/IDENTITY.md', 'memory'],
+    ['workspace/USER.md', 'memory'],
+    ['workspace/HEARTBEAT.md', 'memory'],
+    ['workspace/BOOTSTRAP.md', 'memory'],
+    ['workspace/TOOLS.md', 'memory'],
+    ['workspace/.openclaw/workspace-state.json', 'config'],
+    ['workspace/skills/foo/SKILL.md', 'skill'],
+    ['workspace/memory/notes.md', 'memory'],
+    ['workspace/sessions/2026-05.jsonl', 'session'],
+  ])('classifies %s → %s', (input, expected) => {
+    expect(inferType(input)).toBe(expected);
+  });
+});
+
 describe('inferType — generic + edge cases', () => {
   it.each([
     ['random.txt', 'other'],

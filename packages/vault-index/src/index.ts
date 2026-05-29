@@ -33,29 +33,32 @@ const MIME: Record<string, string> = {
 };
 
 // Classification rules. Order matters — more specific patterns first.
-// Tested in classifier.test.ts. When changing, update docs/schema-v1.md too.
+// Patterns use (^|/) prefix so they match at the workspace root OR inside a
+// subdirectory like `workspace/` that OpenClaw nests identity under in some
+// versions. Tested in classifier.test.ts. When changing, update
+// docs/schema-v1.md too.
 const PATH_TYPE_MAP: Array<[RegExp, FileType]> = [
   // Skill bundles
-  [/^skills?\//i, 'skill'],
+  [/(^|\/)skills?\//i, 'skill'],
 
   // Session — explicit task runs come before generic tasks/cron handling
-  [/^sessions?\//i, 'session'],
-  [/^tasks\/runs/i, 'session'],
+  [/(^|\/)sessions?\//i, 'session'],
+  [/(^|\/)tasks\/runs/i, 'session'],
 
   // Cron — scheduled task definitions
-  [/^(cron|schedules?)\//i, 'cron'],
-  [/^tasks\/(scheduled|cron)\//i, 'cron'],
+  [/(^|\/)(cron|schedules?)\//i, 'cron'],
+  [/(^|\/)tasks\/(scheduled|cron)\//i, 'cron'],
 
   // Canvas — agent-generated artifacts
-  [/^(canvas|outputs)\//i, 'canvas'],
+  [/(^|\/)(canvas|outputs)\//i, 'canvas'],
 
-  // Memory — agent identity files (root) + identity/memory/bank/db dirs
-  [/^(SOUL|AGENTS|IDENTITY|USER|HEARTBEAT|BOOTSTRAP|TOOLS)\.\w+$/i, 'memory'],
-  [/^(memory|bank|identity|db)\//i, 'memory'],
+  // Memory — agent identity files (root or any subdirectory) + memory/bank/identity/db dirs
+  [/(^|\/)(SOUL|AGENTS|IDENTITY|USER|HEARTBEAT|BOOTSTRAP|TOOLS)\.\w+$/i, 'memory'],
+  [/(^|\/)(memory|bank|identity|db)\//i, 'memory'],
 
   // Config — known runtime configs at root + config-flavored dirs
-  [/^(openclaw|hermes|vessel|claude|mcp)\.json$/i, 'config'],
-  [/^(config|settings|privacy|\.openclaw|\.hermes)\//i, 'config'],
+  [/(^|\/)(openclaw|hermes|vessel|claude|mcp)\.json$/i, 'config'],
+  [/(^|\/)(config|settings|privacy|\.openclaw|\.hermes)\//i, 'config'],
 ];
 
 export class VaultIndexer {
