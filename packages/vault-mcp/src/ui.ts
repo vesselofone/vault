@@ -1,0 +1,372 @@
+// Embedded UI served at GET /. Vanilla HTML + CSS + JS, no build step,
+// no external dependencies. Ships with the Docker image so self-hosters
+// get a working file browser at http://localhost:18791/ with zero infra.
+//
+// When @vessel/vault-ui-react ships (Issue #3), this stays — the two
+// serve different use cases (this is the zero-dep host-local UI, the
+// React component is for embedding in larger React apps).
+
+import { VAULT_VERSION, SCHEMA_VERSION } from './server.js';
+
+export function renderUi(): string {
+  return UI_HTML.replace(/__VAULT_VERSION__/g, VAULT_VERSION).replace(
+    /__SCHEMA_VERSION__/g,
+    SCHEMA_VERSION,
+  );
+}
+
+const UI_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vault</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --panel-2: #1c2128;
+    --border: #30363d;
+    --fg: #e6edf3;
+    --fg-dim: #8b949e;
+    --accent: #a5b4fc;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --err: #f85149;
+    --memory: #79c0ff;
+    --skill: #d2a8ff;
+    --session: #ffa657;
+    --canvas: #7ee787;
+    --cron: #ff7b72;
+    --config: #f0883e;
+    --other: #8b949e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 10px 16px; background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    height: 48px;
+  }
+  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
+  header .meta { font-size: 12px; color: var(--fg-dim); }
+  header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-dim); }
+  header .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); }
+  header .status .dot.ok { background: var(--ok); }
+  header .status .dot.err { background: var(--err); }
+  header input[type="text"] {
+    background: var(--bg); border: 1px solid var(--border); color: var(--fg);
+    padding: 5px 10px; border-radius: 4px; width: 240px; font-size: 13px;
+  }
+  header input[type="text"]:focus { outline: none; border-color: var(--accent); }
+  header button {
+    background: var(--bg); border: 1px solid var(--border); color: var(--fg-dim);
+    padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 12px;
+  }
+  header button:hover { color: var(--fg); border-color: var(--fg-dim); }
+  main { display: grid; grid-template-columns: 280px 1fr; height: calc(100% - 49px); }
+  aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; }
+  aside .type-group { margin-bottom: 12px; }
+  aside .type-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-dim); padding: 4px 8px; display: flex; align-items: center; gap: 6px; }
+  aside .type-label .badge { background: var(--panel-2); padding: 1px 6px; border-radius: 8px; font-size: 10px; color: var(--fg-dim); margin-left: auto; }
+  aside .type-label .swatch { width: 6px; height: 6px; border-radius: 50%; }
+  aside .file-item {
+    padding: 4px 8px 4px 22px; cursor: pointer; border-radius: 4px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; color: var(--fg);
+  }
+  aside .file-item:hover { background: var(--panel-2); }
+  aside .file-item.selected { background: var(--panel-2); color: var(--accent); }
+  aside .file-item .size { font-size: 10px; color: var(--fg-dim); margin-left: auto; }
+  aside .empty, aside .loading, aside .err { padding: 8px; color: var(--fg-dim); font-size: 12px; }
+  aside .err { color: var(--err); }
+  section { padding: 16px; overflow-y: auto; }
+  section .breadcrumb { font-size: 12px; color: var(--fg-dim); margin-bottom: 12px; font-family: ui-monospace, "SF Mono", monospace; }
+  section pre {
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 12px 16px; border-radius: 6px;
+    font: 13px/1.5 ui-monospace, "SF Mono", monospace;
+    color: var(--fg); white-space: pre-wrap; word-break: break-word;
+    margin: 0;
+  }
+  section .empty {
+    color: var(--fg-dim); text-align: center; padding: 80px 24px;
+    font-size: 13px;
+  }
+  section .empty code { background: var(--panel); padding: 2px 6px; border-radius: 3px; font-size: 12px; }
+  section .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 8px;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em;
+    margin-right: 8px; vertical-align: middle;
+  }
+  .auth-screen {
+    display: flex; align-items: center; justify-content: center;
+    height: 100%; flex-direction: column; gap: 16px;
+  }
+  .auth-screen h2 { margin: 0; font-size: 18px; font-weight: 600; }
+  .auth-screen p { margin: 0; color: var(--fg-dim); max-width: 360px; text-align: center; font-size: 13px; }
+  .auth-screen input {
+    background: var(--panel); border: 1px solid var(--border); color: var(--fg);
+    padding: 8px 12px; border-radius: 4px; width: 360px; font-family: ui-monospace, monospace; font-size: 13px;
+  }
+  .auth-screen input:focus { outline: none; border-color: var(--accent); }
+  .auth-screen button {
+    background: var(--accent); color: #0e1116; border: none;
+    padding: 8px 20px; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px;
+  }
+  .auth-screen .err { color: var(--err); font-size: 12px; min-height: 1em; }
+  .search-hits { padding: 4px 0; }
+  .search-hit {
+    padding: 8px; cursor: pointer; border-radius: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .search-hit:hover { background: var(--panel-2); }
+  .search-hit .path { font-size: 12px; font-family: ui-monospace, monospace; color: var(--accent); }
+  .search-hit .excerpt { font-size: 11px; color: var(--fg-dim); margin-top: 4px; overflow: hidden; }
+  .swatch.memory { background: var(--memory); }
+  .swatch.skill { background: var(--skill); }
+  .swatch.session { background: var(--session); }
+  .swatch.canvas { background: var(--canvas); }
+  .swatch.cron { background: var(--cron); }
+  .swatch.config { background: var(--config); }
+  .swatch.other { background: var(--other); }
+  .badge.memory { background: var(--memory); color: #0e1116; }
+  .badge.skill { background: var(--skill); color: #0e1116; }
+  .badge.session { background: var(--session); color: #0e1116; }
+  .badge.canvas { background: var(--canvas); color: #0e1116; }
+  .badge.cron { background: var(--cron); color: #0e1116; }
+  .badge.config { background: var(--config); color: #0e1116; }
+  .badge.other { background: var(--other); color: #0e1116; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vault</h1>
+  <span class="meta" id="meta">v__VAULT_VERSION__ · __SCHEMA_VERSION__</span>
+  <input type="text" id="search" placeholder="Search files...">
+  <button id="refresh" title="Re-index workspace">↻ Refresh</button>
+  <button id="logout" title="Forget token">Log out</button>
+  <span class="status">
+    <span class="dot" id="status-dot"></span>
+    <span id="status-text">connecting…</span>
+  </span>
+</header>
+<main>
+  <aside id="sidebar"><div class="loading">Loading…</div></aside>
+  <section id="viewer">
+    <div class="empty">Select a file from the sidebar.</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const TYPE_ORDER = ['memory', 'skill', 'session', 'canvas', 'cron', 'config', 'other'];
+  const TYPE_LABEL = {
+    memory: 'Memory', skill: 'Skills', session: 'Sessions',
+    canvas: 'Canvas', cron: 'Scheduled', config: 'Config', other: 'Other',
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const sidebar = $('sidebar');
+  const viewer = $('viewer');
+  const searchInput = $('search');
+  const statusDot = $('status-dot');
+  const statusText = $('status-text');
+
+  let token = localStorage.getItem('vault_auth_token') || '';
+  let selectedPath = null;
+  let searchTimer = null;
+  let allEntries = [];
+
+  function authHeaders() {
+    return token ? { Authorization: 'Bearer ' + token } : {};
+  }
+
+  function setStatus(state, text) {
+    statusDot.className = 'dot ' + (state || '');
+    statusText.textContent = text;
+  }
+
+  function formatBytes(n) {
+    if (n < 1024) return n + 'B';
+    if (n < 1024 * 1024) return Math.round(n / 1024) + 'KB';
+    return (n / 1024 / 1024).toFixed(1) + 'MB';
+  }
+
+  function flattenTree(node, out) {
+    if (node.entry) out.push(node.entry);
+    (node.children || []).forEach((c) => flattenTree(c, out));
+    return out;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  async function checkConnection() {
+    try {
+      const res = await fetch('/vault/version');
+      if (!res.ok) throw new Error(res.status);
+      const v = await res.json();
+      setStatus('ok', v.runtime + ' · vault ' + v.vault);
+      return true;
+    } catch (err) {
+      setStatus('err', 'unreachable');
+      return false;
+    }
+  }
+
+  function renderTree(entries) {
+    const grouped = {};
+    TYPE_ORDER.forEach((t) => grouped[t] = []);
+    entries.forEach((e) => {
+      const t = grouped[e.type] ? e.type : 'other';
+      grouped[t].push(e);
+    });
+
+    const html = TYPE_ORDER
+      .filter((t) => grouped[t].length)
+      .map((t) => {
+        const items = grouped[t]
+          .sort((a, b) => a.path.localeCompare(b.path))
+          .map((e) => {
+            const name = e.path.split('/').pop() || e.path;
+            const sel = e.path === selectedPath ? ' selected' : '';
+            return '<div class="file-item' + sel + '" data-path="' + escapeHtml(e.path) + '">'
+              + '<span>' + escapeHtml(name) + '</span>'
+              + '<span class="size">' + formatBytes(e.sizeBytes) + '</span>'
+              + '</div>';
+          }).join('');
+        return '<div class="type-group">'
+          + '<div class="type-label"><span class="swatch ' + t + '"></span>' + TYPE_LABEL[t]
+          + '<span class="badge">' + grouped[t].length + '</span></div>'
+          + items + '</div>';
+      }).join('');
+
+    sidebar.innerHTML = html || '<div class="empty">No files indexed.</div>';
+    sidebar.querySelectorAll('.file-item').forEach((el) => {
+      el.addEventListener('click', () => showFile(el.dataset.path));
+    });
+  }
+
+  async function loadTree() {
+    sidebar.innerHTML = '<div class="loading">Loading…</div>';
+    try {
+      const res = await fetch('/vault/tree', { headers: authHeaders() });
+      if (res.status === 401) { promptAuth('Token rejected.'); return; }
+      if (!res.ok) throw new Error('tree ' + res.status);
+      const d = await res.json();
+      allEntries = flattenTree(d.tree, []);
+      renderTree(allEntries);
+    } catch (err) {
+      sidebar.innerHTML = '<div class="err">Failed to load tree: ' + escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  async function showFile(path) {
+    selectedPath = path;
+    sidebar.querySelectorAll('.file-item').forEach((el) => {
+      el.classList.toggle('selected', el.dataset.path === path);
+    });
+    viewer.innerHTML = '<div class="breadcrumb">' + escapeHtml(path) + '</div>'
+      + '<pre>Loading…</pre>';
+    try {
+      const url = '/vault/file?path=' + encodeURIComponent(path);
+      const res = await fetch(url, { headers: authHeaders() });
+      if (res.status === 401) { promptAuth('Token rejected.'); return; }
+      if (res.status === 403) {
+        viewer.innerHTML = '<div class="breadcrumb">' + escapeHtml(path) + '</div>'
+          + '<pre>Access denied (blocked path).</pre>';
+        return;
+      }
+      if (!res.ok) throw new Error('file ' + res.status);
+      const data = await res.json();
+      const entry = allEntries.find((e) => e.path === path);
+      const badge = entry ? '<span class="badge ' + entry.type + '">' + entry.type + '</span>' : '';
+      const body = data.content !== undefined
+        ? '<pre>' + escapeHtml(data.content) + '</pre>'
+        : '<pre>(binary or non-text content — ' + escapeHtml(data.mimeType || 'unknown') + ')</pre>';
+      viewer.innerHTML = '<div class="breadcrumb">' + badge + escapeHtml(path) + '</div>' + body;
+    } catch (err) {
+      viewer.innerHTML = '<div class="breadcrumb">' + escapeHtml(path) + '</div>'
+        + '<pre>Failed: ' + escapeHtml(err.message) + '</pre>';
+    }
+  }
+
+  async function runSearch(q) {
+    if (!q) { renderTree(allEntries); return; }
+    sidebar.innerHTML = '<div class="loading">Searching…</div>';
+    try {
+      const url = '/vault/search?q=' + encodeURIComponent(q);
+      const res = await fetch(url, { headers: authHeaders() });
+      if (res.status === 401) { promptAuth('Token rejected.'); return; }
+      if (!res.ok) throw new Error('search ' + res.status);
+      const hits = await res.json();
+      if (!hits.length) { sidebar.innerHTML = '<div class="empty">No matches.</div>'; return; }
+      sidebar.innerHTML = '<div class="search-hits">' + hits.map((h) =>
+        '<div class="search-hit" data-path="' + escapeHtml(h.path) + '">'
+        + '<div class="path">' + escapeHtml(h.path) + '</div>'
+        + '<div class="excerpt">' + escapeHtml((h.excerpt || '').slice(0, 200)) + '</div>'
+        + '</div>'
+      ).join('') + '</div>';
+      sidebar.querySelectorAll('.search-hit').forEach((el) => {
+        el.addEventListener('click', () => showFile(el.dataset.path));
+      });
+    } catch (err) {
+      sidebar.innerHTML = '<div class="err">Search failed: ' + escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  searchInput.addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    const q = e.target.value.trim();
+    searchTimer = setTimeout(() => runSearch(q), 300);
+  });
+
+  $('refresh').addEventListener('click', async () => {
+    try {
+      await fetch('/vault/refresh', { method: 'POST', headers: authHeaders() });
+      await loadTree();
+    } catch {}
+  });
+
+  $('logout').addEventListener('click', () => {
+    localStorage.removeItem('vault_auth_token');
+    token = '';
+    promptAuth();
+  });
+
+  function promptAuth(errMsg) {
+    document.body.innerHTML = ''
+      + '<div class="auth-screen">'
+      + '<h2>Vault</h2>'
+      + '<p>Paste the bearer token configured as <code>VAULT_AUTH_TOKEN</code> on the vault server.</p>'
+      + '<input type="password" id="token-input" placeholder="Paste token..." autofocus>'
+      + '<button id="token-submit">Continue</button>'
+      + '<div class="err">' + (errMsg ? escapeHtml(errMsg) : '') + '</div>'
+      + '</div>';
+    const submit = () => {
+      const v = document.getElementById('token-input').value.trim();
+      if (!v) return;
+      localStorage.setItem('vault_auth_token', v);
+      location.reload();
+    };
+    document.getElementById('token-submit').addEventListener('click', submit);
+    document.getElementById('token-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submit();
+    });
+  }
+
+  (async () => {
+    const ok = await checkConnection();
+    if (!ok) return;
+    if (!token) { promptAuth(); return; }
+    await loadTree();
+  })();
+})();
+</script>
+</body>
+</html>`;
