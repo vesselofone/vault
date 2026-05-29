@@ -15,7 +15,12 @@ export interface FieldIssue {
   message: string;
 }
 
-const typeField = z.enum(FILE_TYPES);
+// `type` is inferred from path by the classifier (agent-format rule 1), so it
+// need NOT appear in frontmatter — restating it would be redundant. When it IS
+// present it must be a valid type; the classifier-mismatch check lives in
+// validate.ts. `description` is required on write: it powers the looking-glass
+// cards and search, and an explicit description beats the read-time auto-derive.
+const typeField = z.enum(FILE_TYPES).optional();
 const description = z.string({ message: 'description is required' }).min(1, 'description is required');
 
 const memorySchema = z.object({

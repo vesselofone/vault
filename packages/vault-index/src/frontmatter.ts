@@ -44,6 +44,13 @@ export function extractDescription(content: string): string {
   return '';
 }
 
+// Merge additions into the frontmatter block and return the full file.
+//
+// Byte-identity caveat: the frontmatter block is re-serialized as canonical YAML,
+// so untouched fields may come back re-quoted/re-spaced. The BODY is preserved
+// verbatim. This only affects deliberate edits (add_frontmatter / structured
+// editors) — export/import copies files byte-for-byte and never routes through
+// here, so the agent-format round-trip guarantee is unaffected.
 export function mergeFrontmatter(content: string, additions: Record<string, unknown>): string {
   const hasBlock = FENCE.test(content);
   if (!hasBlock) {

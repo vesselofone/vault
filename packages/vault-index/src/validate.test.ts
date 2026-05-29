@@ -20,6 +20,13 @@ describe('validateVaultFile — memory', () => {
     const r = validateVaultFile('memory/SOUL.md', 'just prose');
     expect(r.valid).toBe(false);
   });
+
+  it('does not require type to be restated — the classifier owns it', () => {
+    // No `type:` field, but a valid description → accepted (rule 1: type is
+    // inferred from path; it only needs to MATCH when present).
+    const r = validateVaultFile('memory/SOUL.md', fm('description: who I am'));
+    expect(r).toEqual({ valid: true, type: 'memory', issues: [] });
+  });
 });
 
 describe('validateVaultFile — skill', () => {
