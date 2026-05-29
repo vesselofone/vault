@@ -15,7 +15,7 @@
       "import": "./dist/server.js"
     }
   },
-  "files": ["dist", "bin", "README.md"],
+  "files": ["dist/**/*.js", "dist/**/*.d.ts", "!dist/**/*.test.*", "bin", "README.md"],
   "scripts": {
     "build": "tsc -b",
     "clean": "tsc -b --clean && rm -rf dist",
@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "@vessel/vault-index": "*",
+    "@vessel/vault-index": "^0.1.0",
     "zod": "^4.4.3"
   },
   "publishConfig": {

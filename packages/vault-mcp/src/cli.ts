@@ -28,7 +28,14 @@ Commands:
          [--http-port <port>] [--no-ui]
            Start the MCP server on stdio (default) or HTTP (when --http-port is set).
 
-           HTTP mode reads:
+           Each flag falls back to an env var, then a default — so the Docker
+           image runs from -e alone with no command override:
+             --workspace  → VAULT_WORKSPACE   (default per runtime)
+             --runtime    → VAULT_RUNTIME      (default openclaw)
+             --agent-id   → VAULT_AGENT_ID     (default: workspace dir name)
+             --http-port  → VAULT_HTTP_PORT    (unset → stdio transport)
+
+           HTTP mode also reads:
              VAULT_AUTH_TOKEN         bearer token required for /vault/* routes
                                       (or OPENCLAW_GATEWAY_TOKEN as a fallback)
                                       If unset, vault generates one on first run
@@ -109,20 +116,22 @@ async function main(): Promise<void> {
   const flags = parseArgs(args.slice(1));
 
   if (command === 'serve') {
-    const runtime = (flags['runtime'] ?? 'openclaw') as 'openclaw' | 'hermes';
+    // CLI flags win; env vars are the fallback (so the Docker image can be
+    // driven entirely by -e VAULT_* with no command override); then defaults.
+    const runtime = (flags['runtime'] ?? process.env['VAULT_RUNTIME'] ?? 'openclaw') as 'openclaw' | 'hermes';
     const defaultRoot =
       runtime === 'hermes'
         ? '/opt/data'
         : path.join(os.homedir(), '.openclaw', 'workspace', 'default');
-    const workspaceRoot = flags['workspace'] ?? defaultRoot;
-    const agentId = flags['agent-id'] ?? path.basename(workspaceRoot);
+    const workspaceRoot = flags['workspace'] ?? process.env['VAULT_WORKSPACE'] ?? defaultRoot;
+    const agentId = flags['agent-id'] ?? process.env['VAULT_AGENT_ID'] ?? path.basename(workspaceRoot);
     // In HTTP mode the UI polls every few seconds; keep the indexer's
     // stale window short so a poll-triggered request sees recent changes.
     // VAULT_STALE_MS overrides; default 5s for HTTP, longer for stdio
     // (set further below when we know which transport we're starting).
     const config: { agentId: string; workspaceRoot: string; runtime: 'openclaw' | 'hermes'; staleMs?: number } = { agentId, workspaceRoot, runtime };
 
-    const httpPortStr = flags['http-port'];
+    const httpPortStr = flags['http-port'] ?? process.env['VAULT_HTTP_PORT'];
     if (httpPortStr) {
       const port = parseInt(httpPortStr, 10);
       if (isNaN(port) || port < 1 || port > 65535) {
