@@ -17,7 +17,9 @@ export interface WriterOptions {
 export interface WriteContext {
   actor: 'human' | 'agent';
   reason?: string;
-  // baseHash drives optimistic concurrency in M2; ignored in M1.
+  // Scheme-tagged hash the edit was based on. When set, the write is conditional
+  // (optimistic concurrency): it's rejected with precondition_failed if the file
+  // no longer matches. Omit for an unconditional write/create.
   baseHash?: string;
 }
 
@@ -32,9 +34,9 @@ export interface WriteResult {
  * HTTP REST) invoke the same function — exactly as they share the read indexer.
  * The server files are thin adapters that map errors to status codes.
  *
- * M1 scope: resolve safely, enforce the write blocklist, refuse when not
- * writable, persist the file, refresh the index. Conditional writes (M2),
- * validation (M3), and audit (M4) hook in here later.
+ * Enforces: writable opt-in, write blocklist, path-traversal safety, optimistic
+ * concurrency (conditional writes via baseHash), and index freshness after a
+ * write. Schema validation (M3) and audit (M4) hook in here later.
  */
 export class VaultWriter {
   private readonly indexer: VaultIndexer;
@@ -94,6 +96,10 @@ export class VaultWriter {
 
     // 5. Persist. Create parent dirs as needed. EACCES (e.g. a :ro Docker mount)
     //    surfaces as a clear io_error rather than a raw stack trace.
+    //    Note: the read-current-hash (step 4) → writeFileSync sequence has no
+    //    await between them, so it's atomic within Node's single-threaded model.
+    //    The optimistic-concurrency guarantee depends on keeping it that way —
+    //    do NOT introduce an await between the hash check and the write.
     const buf = Buffer.from(content, 'utf8');
     try {
       fs.mkdirSync(path.dirname(abs), { recursive: true });

@@ -107,10 +107,23 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
   );
 
   // ── read_vault_file ──────────────────────────────────────────────────────
-  server.tool(
+  // outputSchema is declared so structuredContent is spec-correct and validated
+  // by the SDK, not an incidental passthrough. Consequence: every NON-error
+  // branch must return structuredContent (the SDK throws otherwise), so the
+  // image/video branches carry it too. `hash` is optional (binary/video skip it).
+  server.registerTool(
     'read_vault_file',
-    'Read the content of a file in the agent workspace.',
-    { path: z.string().describe('Relative path to the file') },
+    {
+      description: 'Read the content of a file in the agent workspace.',
+      inputSchema: { path: z.string().describe('Relative path to the file') },
+      outputSchema: {
+        path: z.string(),
+        mimeType: z.string(),
+        hash: z.string().optional().describe('Scheme-tagged content hash; use as baseHash for a conditional write'),
+        sizeBytes: z.number().int().optional(),
+        note: z.string().optional(),
+      },
+    },
     async ({ path: filePath }) => {
       if (isBlocked(filePath)) {
         return { content: [{ type: 'text', text: 'Access denied.' }], isError: true };
@@ -124,9 +137,8 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
       const isVideo = entry.mimeType.startsWith('video/');
 
       if (isVideo) {
-        return {
-          content: [{ type: 'text', text: JSON.stringify({ path: filePath, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes, note: 'video content not served inline' }) }],
-        };
+        const sc = { path: filePath, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes, note: 'video content not served inline' };
+        return { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc };
       }
 
       if (isImage) {
@@ -134,6 +146,7 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
         if (!buf) return { content: [{ type: 'text', text: 'Could not read file.' }], isError: true };
         return {
           content: [{ type: 'image', data: buf.toString('base64'), mimeType: entry.mimeType }],
+          structuredContent: { path: filePath, mimeType: entry.mimeType, sizeBytes: entry.sizeBytes },
         };
       }
 
@@ -146,7 +159,7 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
       // baseHash for a later conditional write_vault_file.
       return {
         content: [{ type: 'text', text: result.content }],
-        structuredContent: { path: filePath, hash: result.hash },
+        structuredContent: { path: filePath, mimeType: entry.mimeType, hash: result.hash },
       };
     }
   );
@@ -188,17 +201,25 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
   // ── write_vault_file ──────────────────────────────────────────────────────
   // Actor is 'agent' on stdio: the transport is process-local, spawned by the
   // runtime, with no human bearer token (the HTTP route passes 'human' in M5).
-  server.tool(
+  server.registerTool(
     'write_vault_file',
-    'Write (create or overwrite) a file in the agent workspace. Requires the server to be started with --writable. Pass baseHash (from read_vault_file) for a conditional write that rejects if the file changed underneath.',
     {
-      path: z.string().describe('Relative path to the file'),
-      content: z.string().describe('Full new file content'),
-      baseHash: z
-        .string()
-        .optional()
-        .describe('Scheme-tagged hash the edit was based on; rejects with precondition_failed if stale'),
-      reason: z.string().optional().describe('Short human-readable reason for the change'),
+      description:
+        'Write (create or overwrite) a file in the agent workspace. Requires the server to be started with --writable. Pass baseHash (from read_vault_file) for a conditional write that rejects if the file changed underneath.',
+      inputSchema: {
+        path: z.string().describe('Relative path to the file'),
+        content: z.string().describe('Full new file content'),
+        baseHash: z
+          .string()
+          .optional()
+          .describe('Scheme-tagged hash the edit was based on; rejects with precondition_failed if stale'),
+        reason: z.string().optional().describe('Short human-readable reason for the change'),
+      },
+      outputSchema: {
+        path: z.string(),
+        hash: z.string().describe('Scheme-tagged hash of the written content'),
+        bytesWritten: z.number().int(),
+      },
     },
     async ({ path: filePath, content, baseHash, reason }) => {
       try {
@@ -207,10 +228,8 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
           ...(baseHash !== undefined ? { baseHash } : {}),
           ...(reason !== undefined ? { reason } : {}),
         });
-        return {
-          content: [{ type: 'text', text: JSON.stringify({ path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten }) }],
-          structuredContent: { path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten },
-        };
+        const sc = { path: res.path, hash: res.afterHash, bytesWritten: res.bytesWritten };
+        return { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc };
       } catch (err) {
         if (err instanceof VaultWriteError) {
           return { content: [{ type: 'text', text: JSON.stringify(err.toJSON()) }], isError: true };
