@@ -1,23 +1,36 @@
-# vault sidecar — merged into the host's docker-compose.yml
-# vault-mcp runs alongside the agent on port 18791 (localhost only).
-# It mounts the same workspace volume as the openclaw/hermes container, read-only.
+# vault sidecar — merge this service into the host's docker-compose.yml.
 #
-# Required env vars on the host:
-#   VAULT_AUTH_TOKEN          bearer token for the /vault/* HTTP routes
-#                             (OPENCLAW_GATEWAY_TOKEN is accepted as a fallback)
-#   VAULT_ALLOWED_ORIGINS     comma-separated CORS origins; default deny
-#                             Use * for fully-local installs.
-# Optional:
-#   VAULT_VERSION             pinned image tag; default: latest
-#   VESSEL_AGENT_ID           agent identifier; default: agent
-#   OPENCLAW_WORKSPACE_DIR    host path to the workspace; default: /home/node/.openclaw/workspace
+# Vault runs alongside the agent on :18791 (localhost only) and mounts the same
+# workspace the openclaw/hermes container uses. This is the whole footprint a
+# consumer needs: pull the published image, mount the workspace, set a token.
+# No vault source is vendored — the image is the contract.
 #
-# Writes (V2 — editable identity) are OFF by default: read-only mount + no write
-# surface. Enabling them is a deliberate TWO-PART act — neither half alone works:
-#   1. mount the workspace read-WRITE: change `:ro` to `:rw` below, AND
+# ── Image pull (private package) ──────────────────────────────────────────────
+# The image lives at ghcr.io/vesselofone/vault and is PRIVATE, so the host must
+# authenticate to ghcr once before `docker compose pull`:
+#   echo "$GHCR_READ_TOKEN" | docker login ghcr.io -u <user> --password-stdin
+# where GHCR_READ_TOKEN is a token with `read:packages`. (On a GCP VM you can
+# bake this into the startup script / a credential helper.)
+#
+# ── Required env on the host ──────────────────────────────────────────────────
+#   VAULT_AUTH_TOKEN        bearer token for /vault/* (OPENCLAW_GATEWAY_TOKEN is
+#                           accepted as a fallback; auto-generated if neither set)
+# ── Optional env ──────────────────────────────────────────────────────────────
+#   VAULT_VERSION           image tag — PIN IT (e.g. 0.2.0-rc.1). Default: latest
+#   VESSEL_AGENT_ID         agent identifier. Default: agent
+#   OPENCLAW_WORKSPACE_DIR  host workspace path. Default: /home/node/.openclaw/workspace
+#   VAULT_ALLOWED_ORIGINS   comma-separated CORS origins. Default: deny (use * for local)
+#
+# ── Writes (V2 — editable identity) ───────────────────────────────────────────
+# OFF by default (read-only mount, no write surface). Enabling them is a
+# deliberate TWO-PART act — neither half alone works:
+#   1. mount the workspace read-WRITE: change `:ro` → `:rw` below, AND
 #   2. set VAULT_WRITABLE=true.
 # If VAULT_WRITABLE=true but the mount stays `:ro`, writes fail with a clear
 # io_error ("workspace appears read-only; mount it :rw to enable writes").
+#
+# The image's default command already starts the HTTP server on :18791 driven by
+# these env vars — no `command:` override is needed.
 
 services:
   vault:
@@ -26,19 +39,17 @@ services:
     ports:
       - "127.0.0.1:18791:18791"
     volumes:
-      # Read-only by default. For the V2 write surface, change `:ro` to `:rw`
-      # AND set VAULT_WRITABLE=true (see below).
+      # Read-only by default. For the V2 write surface, change `:ro` → `:rw`
+      # AND set VAULT_WRITABLE=true (below).
       - ${OPENCLAW_WORKSPACE_DIR:-/home/node/.openclaw/workspace}:/workspace:ro
     environment:
+      VAULT_WORKSPACE: /workspace
+      VAULT_RUNTIME: openclaw
+      VAULT_AGENT_ID: ${VESSEL_AGENT_ID:-agent}
+      VAULT_HTTP_PORT: "18791"
+      VAULT_BIND: 0.0.0.0
       VAULT_AUTH_TOKEN: ${VAULT_AUTH_TOKEN:-${OPENCLAW_GATEWAY_TOKEN}}
       VAULT_ALLOWED_ORIGINS: ${VAULT_ALLOWED_ORIGINS:-}
-      VAULT_BIND: 0.0.0.0
       # Opt in to writes (default false). Also requires the `:rw` mount above.
       # VAULT_WRITABLE: "true"
     mem_limit: 256m
-    command:
-      ["serve",
-       "--workspace", "/workspace",
-       "--runtime", "openclaw",
-       "--agent-id", "${VESSEL_AGENT_ID:-agent}",
-       "--http-port", "18791"]
