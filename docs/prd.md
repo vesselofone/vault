@@ -238,12 +238,13 @@ http://localhost:18791/                        ← Pattern C embedded UI (and Pa
 https://<your-host>/vault/ui                   ← Pattern C behind a reverse proxy
 ```
 
-The **identity primitive** is the `vault-id`. For Pattern A it equals the vessel slug. For Pattern B it's a UUID generated on registration. Either way it's stable — survives runtime migrations, device moves, anything.
+The **identity primitive** is the agent's **self-owned ID** — a UUID minted by vault and carried in the agent's own files (the `.agent` manifest; see [agent-format.md](agent-format.md#agent-identity)). It exists with or without Vessel, survives runtime migrations and device moves, and needs no account or registry. A host's addressing ID — the `vesselofone.com/vault/<id>` *vessel slug* (Pattern A) or the UUID Vessel records on registration (Pattern B) — is an **alias that maps to** the self-owned ID, not the identity itself. **Vessel points at your agent's identity; it does not issue it.** This is what keeps identity portability honest: your agent's ID does not depend on Vessel existing.
 
 ### Scope (vault repo)
 
-- `vault://` URI scheme spec for stable cross-host file addressing.
-- Optional `vault register --vessel <email>` helper that posts a self-described URL + token to `vesselofone.com/api/vault/register` (Pattern B convenience — could also be a copy-paste flow in the Vessel UI).
+- `vault://` URI scheme spec for stable cross-host file addressing, using the self-owned agent ID as the authority.
+- Optional `vault register --vessel <email>` helper that posts a self-described URL + token to `vesselofone.com/api/vault/register` (Pattern B convenience — could also be a copy-paste flow in the Vessel UI). Registration *connects* an agent to a host console; it does not mint identity (the ID already exists, from V3's manifest).
+- **No global name registry.** Self-owned UUIDs are collision-free and need no central authority. Human-readable agent names would require uniqueness/governance/anti-squatting infrastructure — a service, not a sidecar — and are explicitly out of scope.
 
 ### Scope (Vessel monorepo — out of this repo)
 

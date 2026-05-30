@@ -228,15 +228,21 @@ Logs are structured JSON to stdout. Suggested fields: `ts, level, event, path?, 
 | Custom UI | `@vessel/vault-ui-react` component, or implement against the HTTP REST contract | Anywhere |
 | Cross-runtime translator *(V4+)* | `RuntimeTranslator(from, to)` | `packages/vault-translators/` (new) |
 
-## What lives in the Vessel monorepo (not here)
+## Boundary: what lives here vs in a consumer
 
-To keep vault's scope tight, three things stay on the consumer side:
+This repo is open source: everything in it must be usable by a developer adding vault to their *own* agent. That gives one litmus test for where anything belongs:
 
-- The Cloudflare path-scoped ingress rule (`/vault → localhost:18791`).
-- The Studio mount of `<VaultCard/>` on the vessel detail page.
-- The `vesselofone.com/vault` multi-agent console and the `relay.vesselofone.com` WebSocket server (V5).
+> **Would a developer adding vault to their own agent — with no Vessel account — need it?** If yes, it lives here. If it's about a host's deployment, product, or billing, it lives in that consumer's repo (for us, the Vessel monorepo).
 
-The contract between the two repos is the HTTP REST surface plus the React npm package. If vault changes either, the Vessel monorepo upgrades; nothing about vessel's internals leaks back into vault.
+By that test, the **consumer/host** side keeps:
+
+- **Deployment & infra** — the host `docker-compose.yml` that *merges* vault's [compose fragment](../docker/docker-compose-fragment.yaml), image build/mirroring (Cloud Build, registries), VM provisioning, and the reverse-proxy / tunnel ingress (`/vault → localhost:18791`).
+- **Studio & console** — the app that *imports* `@vessel/vault-ui-react` and mounts `<VaultCard/>`, plus the `vesselofone.com/vault` multi-agent console and the `/vault/<id>` server-side proxy pages (V5).
+- **Hosted storage** (V3.5a) — storage backend, versioning/retention, restore, the backups UI (and any pricing).
+- **Registration & connected vaults** (V5) — the `connected_vaults` mapping (the agent's [self-owned id](agent-format.md#agent-identity) ↔ a console URL) and the register flow. The host *maps to* the self-owned id; it does not issue identity.
+- **Host identity/auth** — accounts and token issuance.
+
+The only things that cross the boundary are the **contract**: the HTTP REST surface, the npm packages, the `.agent` format, the Docker image, and the adapter/translator interfaces. If vault changes one of those, the consumer upgrades — nothing about a consumer's internals leaks back into vault. This is the structural half of [one-directional coupling](#vault-and-vessel-one-directional-coupling).
 
 ## Vault and Vessel: one-directional coupling
 

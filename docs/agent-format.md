@@ -11,6 +11,34 @@ The spec is provisional in V1 (one repo controls all the adapters). It locks in 
 - Breaking changes bump to `v2`. Additive changes are allowed within `v1` (new optional frontmatter fields, new file-type values), with a `schemaMinor` bump in `GET /vault/version`.
 - Adapters and translators declare which schema versions they support. Vault refuses to load an adapter declaring a version it does not understand.
 
+## The bundle manifest
+
+Every `.agent` bundle carries a `manifest.json`:
+
+```jsonc
+{
+  "schema": "agent-schema-v1",
+  "id": "a1b2c3d4-…",            // the agent's self-owned identity (see below)
+  "sourceRuntime": "openclaw",
+  "exportedAt": "2026-05-30T10:30:00Z",
+  "contents": [
+    { "path": "memory/SOUL.md", "sha256": "…" }
+    // … one entry per bundled file
+  ]
+}
+```
+
+## Agent identity
+
+The manifest's `id` is the agent's **self-owned identity** — a UUID minted once by vault, persisted with the agent's own files (so re-exports are stable), and carried verbatim in every bundle. Its properties define what "the same agent" means across a move:
+
+- **Self-owned and decentralized.** Minted locally — no account, no central registry, no network call. UUIDs are collision-free by construction, so no authority is needed to issue them.
+- **Stable across moves.** It survives export/import, runtime migrations, and device moves. This is the anchor that makes "the same agent, somewhere else" meaningful — without it, every move re-mints identity.
+- **Distinct from two other IDs.** It is *not* the operational `agentId` (the local, path-derived key for `~/.vault/<agentId>/` state), and it is *not* a host's addressing alias (e.g. a `vesselofone.com/vault/<id>` slug). A host **maps** its alias to this `id`; it never issues it.
+- **Not a name.** Vault deliberately does **not** run a registry of human-readable agent names — that needs uniqueness/governance/anti-squatting infrastructure (a service, not a sidecar). The `id` is an opaque UUID; pretty names, if ever, are a separate far-future decision.
+
+The `vault://` URI scheme (V5) uses this `id` as the authority for stable cross-host addressing.
+
 ## File types
 
 Every file in a workspace is classified into exactly one type. Classification is deterministic given `(runtimeId, relPath, frontmatter)`.
