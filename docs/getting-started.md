@@ -55,7 +55,7 @@ That is the complete journey today: **see and search the files that govern your 
 - **Hosted backups** — save and restore `.agent` bundles across devices. *(V3.5a)*
 - **One console for many agents** — manage every agent you own from one page. *(V5)*
 
-> Most of this journey's surface is delivered by Vessel/Studio, not by vault directly — vault provides the file view and the API; Vessel provides the login, the hosting, and the UI you click. See [architecture.md](architecture.md#what-lives-in-the-vessel-monorepo-not-here).
+> Most of this journey's surface is delivered by Vessel/Studio, not by vault directly — vault provides the file view and the API; Vessel provides the login, the hosting, and the UI you click. See [architecture.md](architecture.md#boundary-what-lives-here-vs-in-a-consumer).
 
 ---
 
@@ -166,7 +166,7 @@ Guardrails apply on every write: secrets/control dirs are blocked, path traversa
 - **Edit, export, and back up** from Studio. *(V2 / V3 / V3.5a)*
 - **Multi-agent console** at `vesselofone.com/vault` — every vessel and every registered self-hosted vault in one grid. *(V5)*
 
-> The Vessel-side experience (Studio's vault card, the `/vault` console) lives in the Vessel monorepo, not in this repo. Vault's responsibility is the HTTP REST contract and the file view; Vessel builds the hosting and the UI on top. See [architecture.md](architecture.md#what-lives-in-the-vessel-monorepo-not-here).
+> The Vessel-side experience (Studio's vault card, the `/vault` console) lives in the Vessel monorepo, not in this repo. Vault's responsibility is the HTTP REST contract and the file view; Vessel builds the hosting and the UI on top. See [architecture.md](architecture.md#boundary-what-lives-here-vs-in-a-consumer).
 
 ---
 
