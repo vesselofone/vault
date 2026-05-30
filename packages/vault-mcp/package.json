@@ -1,6 +1,6 @@
 {
   "name": "@vessel/vault-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server for agent workspace inspection — pre-installed on every Vessel",
   "license": "MIT",
   "type": "module",
@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "@vessel/vault-index": "^0.1.0",
+    "@vessel/vault-index": "^0.2.0",
     "zod": "^4.4.3"
   },
   "publishConfig": {
