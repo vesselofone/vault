@@ -11,6 +11,7 @@ It powers [`@vessel/vault-mcp`](https://www.npmjs.com/package/@vessel/vault-mcp)
 - Parses YAML frontmatter and extracts a description
 - Indexes content into SQLite FTS5 for BM25 search
 - Serves a cached index with a configurable stale window
+- Mints the agent's self-owned `did:key` identity (`loadOrCreateIdentity`) and signs the tamper-evident audit log (`AuditLog`) with it — Ed25519, registry-less, the private key never leaves the host
 
 ## Install
 

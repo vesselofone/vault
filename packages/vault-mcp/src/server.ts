@@ -13,6 +13,8 @@ import {
   isReadBlocked,
   validateVaultFile,
   mergeFrontmatter,
+  loadOrCreateIdentity,
+  type AgentIdentity,
 } from '@vessel/vault-index';
 
 export const VAULT_VERSION = '0.2.0';
@@ -53,8 +55,11 @@ function makeAdapter(config: VaultServerConfig) {
 // AuditLog construction touches no disk (the key loads lazily), read() of a
 // missing log returns empty without creating anything, and a read-only server
 // never appends (write() refuses with not_writable first).
-function writerOptions(config: VaultServerConfig): { writable: boolean; auditDir: string } {
-  return { writable: config.writable ?? false, auditDir: stateDirForAgent(config.agentId) };
+function writerOptions(
+  config: VaultServerConfig,
+  signer: AgentIdentity,
+): { writable: boolean; auditDir: string; signer: AgentIdentity } {
+  return { writable: config.writable ?? false, auditDir: stateDirForAgent(config.agentId), signer };
 }
 
 export function createVaultServer(config: VaultServerConfig): McpServer {
@@ -65,14 +70,39 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
     config.staleMs !== undefined ? { staleMs: config.staleMs } : {}
   );
 
+  // The agent's self-owned did:key identity, minted on first start under
+  // ~/.vault/<agentId>/identity.key. Signs the audit log (public verifiability)
+  // and is surfaced via get_vault_identity. The private key never leaves the host.
+  const identity = loadOrCreateIdentity(stateDirForAgent(config.agentId));
+
   // Both transports invoke the same write core (no second source of truth),
   // exactly as they share the indexer.
-  const writer = new VaultWriter(indexer, adapter, writerOptions(config));
+  const writer = new VaultWriter(indexer, adapter, writerOptions(config, identity));
 
   const server = new McpServer({
     name: 'vault-mcp',
     version: VAULT_VERSION,
   });
+
+  // ── get_vault_identity ───────────────────────────────────────────────────
+  // The agent's verifiable self-owned identity (did:key). Read-only — no writable
+  // opt-in. This is the identity the signed audit log is verified against and the
+  // value that becomes the .agent manifest `id` in V3.
+  server.registerTool(
+    'get_vault_identity',
+    {
+      description: "Return the agent's self-owned verifiable identity (a did:key).",
+      inputSchema: {},
+      outputSchema: {
+        did: z.string().describe('did:key of the agent (self-owned, registry-less)'),
+        publicKeyMultibase: z.string().describe('Multibase base58btc public key'),
+      },
+    },
+    async () => {
+      const sc = { did: identity.did, publicKeyMultibase: identity.publicKeyMultibase };
+      return { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc };
+    }
+  );
 
   // ── get_vault_tree ───────────────────────────────────────────────────────
   server.tool(
@@ -424,7 +454,7 @@ function sendWriteError(res: http.ServerResponse, err: unknown): boolean {
   return false;
 }
 
-const PUBLIC_ROUTES = new Set(['/health', '/vault/health', '/vault/version']);
+const PUBLIC_ROUTES = new Set(['/health', '/vault/health', '/vault/version', '/vault/identity']);
 // UI accessible at the bare root (for self-hosters who hit http://localhost:18791/)
 // and under /vault/ui (for hosts where vault is reverse-proxied under a /vault prefix,
 // like the Cloudflare tunnel ingress used by Vessel).
@@ -440,8 +470,11 @@ export function createHttpServer(
     config.agentId,
     config.staleMs !== undefined ? { staleMs: config.staleMs } : {}
   );
+  // The agent's self-owned did:key identity (see createVaultServer). Signs the
+  // audit log and is exposed at GET /vault/identity and /health.
+  const identity = loadOrCreateIdentity(stateDirForAgent(config.agentId));
   // Same write core as the stdio transport — one source of truth for writes.
-  const writer = new VaultWriter(indexer, adapter, writerOptions(config));
+  const writer = new VaultWriter(indexer, adapter, writerOptions(config, identity));
 
   return http.createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -478,6 +511,8 @@ export function createHttpServer(
           // Capability flag so a UI can show/hide its Edit affordance without
           // probing a write (M6 consumes this).
           writable: config.writable ?? false,
+          // The agent's self-owned verifiable identity (the "who am I" probe).
+          identity: identity.did,
         }));
         return;
       }
@@ -487,6 +522,10 @@ export function createHttpServer(
           schema: SCHEMA_VERSION,
           runtime: config.runtime,
         }));
+        return;
+      }
+      if (url.pathname === '/vault/identity') {
+        res.end(JSON.stringify({ did: identity.did, publicKeyMultibase: identity.publicKeyMultibase }));
         return;
       }
     }
@@ -573,8 +612,21 @@ export function createHttpServer(
       if (url.pathname === '/vault/audit') {
         const limitParam = url.searchParams.get('limit');
         const limit = limitParam ? Math.max(1, parseInt(limitParam, 10)) : undefined;
-        const { entries, tamperedAt } = writer.readAudit(limit !== undefined ? { limit } : {});
-        res.end(JSON.stringify({ entries, tampered: tamperedAt !== null, tamperedAt }));
+        const { entries, tamperedAt, signed, signatureTamperedAt, unsignedAt } = writer.readAudit(
+          limit !== undefined ? { limit } : {},
+        );
+        res.end(JSON.stringify({
+          entries,
+          tampered: tamperedAt !== null,
+          tamperedAt,
+          // Signature verification (public verifiability): signatureValid is true
+          // when every present signature checks out against signerDid.
+          signed,
+          signatureValid: signatureTamperedAt === null,
+          signatureTamperedAt,
+          unsignedAt,
+          signerDid: identity.did,
+        }));
         return;
       }
 

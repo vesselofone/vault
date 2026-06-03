@@ -73,6 +73,24 @@ Goal: the same user who can see their agent's files can change them, with guardr
 - Comments / collaboration UI (V2.5).
 - Cross-runtime portability (V3).
 
+## V2.x — Agent identity + signed audit *(shipping)*
+
+Goal: give the agent a self-owned, verifiable identity (a `did:key`) and make the write audit trail verifiable by a third party holding only the public key. This also provides the stable identity that V3's portable `.agent` manifest `id` adopts. A focused increment on top of V2's write layer; it does not depend on the full export format.
+
+**Scope**
+
+- **Self-owned `did:key` identity.** On first start, vault mints one Ed25519 keypair per agent under `~/.vault/<agentId>/identity.key` (0600, PKCS8 PEM) and derives a [`did:key`](agent-format.md#agent-identity). It is self-owned and decentralized — no account, no registry, no network call — and is the same identity V3's bundle `manifest.id` adopts.
+- **Surfaced** at `GET /vault/identity` (public — the did is public) and the `get_vault_identity` MCP tool; the did is also included in `GET /health`.
+- **Signed audit log.** Each audit entry is additionally signed (Ed25519 over its `chainHmac`) by the identity and records the `signerDid`. This makes the trail **publicly verifiable** — an auditor verifies it with the public did, no shared secret. `GET /vault/audit` reports `signed`, `signatureValid`, `signatureTamperedAt`, `unsignedAt`, and `signerDid` alongside the existing HMAC `tampered` fields.
+- **The private key never leaves the host.** It is never written to an export bundle; a shareable `.agent` carries only the public did. Continuity across a move = backing up `identity.key` (or Vessel-hosted storage); losing it re-mints a new identity.
+- `VAULT_IDENTITY_KEY` (a PKCS8 PEM) overrides the persisted key, mirroring `VAULT_AUDIT_KEY`.
+
+**Out of scope for V2.x**
+
+- **External anchoring** (transparency log / timestamping) for non-repudiation *against the operator* — signing gives public verifiability, not forge-resistance against the key-holder. Deferred; the hook is the latest `chainHmac` head.
+- **Key rotation / DID documents / verifiable credentials** — a re-mint is simply a new identity; richer DID methods (`did:self`, KERI) are out of scope.
+- The `.agent` export/manifest itself (V3) — this only mints and surfaces the did; the manifest consumes it later.
+
 ## V2.5 — Collaboration *(gated)*
 
 Goal: the vault UI is where a user *works with* their agent on its output — not just configures it. A user can comment on a specific part of an artifact the agent produced, and the agent reads that feedback and acts on it. This builds directly on V2's write layer.

@@ -127,6 +127,13 @@ async function main() {
   assert('tool registered: write_vault_file', toolNames, v => v.includes('write_vault_file'));
   assert('tool registered: validate_vault_file', toolNames, v => v.includes('validate_vault_file'));
   assert('tool registered: add_frontmatter', toolNames, v => v.includes('add_frontmatter'));
+  assert('tool registered: get_vault_identity', toolNames, v => v.includes('get_vault_identity'));
+
+  console.log('\n2b. Agent identity (self-owned did:key)');
+  const idRes = await call(proc, 'tools/call', { name: 'get_vault_identity', arguments: {} });
+  const agentDid = structured(idRes).did;
+  assert('identity is a did:key', agentDid, v => typeof v === 'string' && v.startsWith('did:key:z'));
+  assert('exposes a public key multibase', structured(idRes).publicKeyMultibase, v => typeof v === 'string' && v.startsWith('z'));
 
   console.log('\n3. Create a new file');
   const created = await call(proc, 'tools/call', {
@@ -199,6 +206,9 @@ async function main() {
   assert('seq is monotonic from 1', auditLines, v => v.every((e, i) => e.seq === i + 1));
   assert('chain links (prev = previous chainHmac)', auditLines, v => v.every((e, i) => i === 0 || e.prevChainHmac === v[i - 1].chainHmac));
   assert('no entry for the rejected blocked write', auditLines, v => v.every(e => e.path !== '.env'));
+  // Signed audit: every entry carries an Ed25519 signature by the agent identity.
+  assert('every entry is signed (sig present)', auditLines, v => v.every(e => typeof e.sig === 'string' && e.sig.length > 0));
+  assert('signerDid matches the agent identity', auditLines, v => v.every(e => e.signerDid === agentDid));
 
   proc.kill();
 

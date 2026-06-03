@@ -3,11 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AuditLog, loadOrCreateKey } from './audit.js';
+import { loadOrCreateIdentity } from './identity.js';
 
 const KEY = Buffer.from('test-key-not-secret');
 
 function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'vault-audit-'));
+}
+
+function makeIdentity() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-id-'));
+  const id = loadOrCreateIdentity(dir);
+  return { id, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 describe('AuditLog append + read', () => {
@@ -80,7 +87,13 @@ describe('AuditLog append + read', () => {
   });
 
   it('returns empty with no tamper for a missing log', () => {
-    expect(new AuditLog(dir, KEY).read()).toEqual({ entries: [], tamperedAt: null });
+    expect(new AuditLog(dir, KEY).read()).toEqual({
+      entries: [],
+      tamperedAt: null,
+      signed: false,
+      signatureTamperedAt: null,
+      unsignedAt: null,
+    });
   });
 
   it('carries seq forward past a corrupt trailing line (no seq collision)', () => {
@@ -106,6 +119,112 @@ describe('AuditLog append + read', () => {
     new AuditLog(dir, KEY).append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
     const other = new AuditLog(dir, Buffer.from('different-key'));
     expect(other.read().tamperedAt).toBe(1);
+  });
+});
+
+describe('AuditLog signed entries', () => {
+  let dir: string;
+  let identity: ReturnType<typeof makeIdentity>;
+
+  beforeEach(() => {
+    dir = tmpDir();
+    identity = makeIdentity();
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    identity.cleanup();
+  });
+
+  it('signs each entry over its chainHmac; read() reports it verified', () => {
+    const log = new AuditLog(dir, KEY, identity.id);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'human', path: 'a', beforeHash: 'h1', afterHash: 'h2' });
+
+    const res = log.read();
+    expect(res.tamperedAt).toBeNull();
+    expect(res.signed).toBe(true);
+    expect(res.signatureTamperedAt).toBeNull();
+    expect(res.unsignedAt).toBeNull();
+    for (const e of res.entries) {
+      expect(typeof e.sig).toBe('string');
+      expect(e.signerDid).toBe(identity.id.did);
+    }
+  });
+
+  it('keeps the HMAC chain + tamper detection unchanged with a signer present', () => {
+    // Regression guard: signing must not touch bodyOf()/the HMAC.
+    const log = new AuditLog(dir, KEY, identity.id);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    log.append({ actor: 'agent', path: 'c', beforeHash: null, afterHash: 'h3' });
+
+    const logPath = path.join(dir, 'audit.log');
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+    const middle = JSON.parse(lines[1]!);
+    middle.path = 'HACKED';
+    lines[1] = JSON.stringify(middle);
+    fs.writeFileSync(logPath, lines.join('\n') + '\n');
+
+    expect(log.read().tamperedAt).toBe(2);
+  });
+
+  it('flags an invalid signature without flagging the HMAC chain', () => {
+    const log = new AuditLog(dir, KEY, identity.id);
+    log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    log.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+
+    // Flip a hex char of the 2nd entry's signature (leaves chainHmac intact).
+    const logPath = path.join(dir, 'audit.log');
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+    const second = JSON.parse(lines[1]!);
+    second.sig = (second.sig[0] === 'a' ? 'b' : 'a') + second.sig.slice(1);
+    lines[1] = JSON.stringify(second);
+    fs.writeFileSync(logPath, lines.join('\n') + '\n');
+
+    const res = log.read();
+    expect(res.tamperedAt).toBeNull(); // HMAC chain untouched
+    expect(res.signatureTamperedAt).toBe(2); // signature broke
+  });
+
+  it('tolerates legacy unsigned entries (missing sig is not tamper)', () => {
+    // Append with NO signer (old behavior), then read with a verifier.
+    const unsigned = new AuditLog(dir, KEY);
+    unsigned.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+
+    const res = new AuditLog(dir, KEY, identity.id).read();
+    expect(res.tamperedAt).toBeNull();
+    expect(res.signed).toBe(false);
+    expect(res.signatureTamperedAt).toBeNull();
+    expect(res.unsignedAt).toBe(1);
+  });
+
+  it('handles a mixed log: unsigned prefix then signed suffix', () => {
+    new AuditLog(dir, KEY).append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    const signed = new AuditLog(dir, KEY, identity.id);
+    signed.append({ actor: 'agent', path: 'b', beforeHash: null, afterHash: 'h2' });
+    signed.append({ actor: 'agent', path: 'c', beforeHash: null, afterHash: 'h3' });
+
+    const res = new AuditLog(dir, KEY, identity.id).read();
+    expect(res.tamperedAt).toBeNull();
+    expect(res.signed).toBe(true);
+    expect(res.unsignedAt).toBe(1); // the first (legacy) entry
+    expect(res.signatureTamperedAt).toBeNull(); // the signed ones verify
+  });
+
+  it('verifies entries signed by a prior identity via their recorded signerDid', () => {
+    // identityA signs; a reader holding identityB still verifies via signerDid.
+    const logA = new AuditLog(dir, KEY, identity.id);
+    logA.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+
+    const other = makeIdentity();
+    try {
+      const res = new AuditLog(dir, KEY, other.id).read();
+      expect(res.signatureTamperedAt).toBeNull(); // verified against the recorded did
+      expect(res.entries[0]?.signerDid).toBe(identity.id.did);
+    } finally {
+      other.cleanup();
+    }
   });
 });
 

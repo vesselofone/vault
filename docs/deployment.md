@@ -18,6 +18,7 @@ docker run \
 - Open `http://localhost:18791/` in your browser.
 - Vault auto-generates a token on first run and prints it to the container logs. Read it: `docker logs <container> | head -20`.
 - The token is persisted in `~/.vault/<agent-id>/token` inside the container. Mount that path if you want the token to survive `docker rm`.
+- The same directory holds the agent's `did:key` private key (`~/.vault/<agent-id>/identity.key`, 0600). Mount `~/.vault/<agent-id>` to keep a **stable agent identity** across `docker rm` — otherwise the container mints a fresh `did:key` (and a new signing key for the audit log) on each recreate.
 
 This is the right choice for: a single developer running vault next to Claude Desktop, Cursor, a personal OpenClaw, or any agent you're hacking on locally.
 
@@ -115,7 +116,7 @@ docker run \
 
 If `VAULT_WRITABLE=true` but the mount is still `:ro`, the write lands an `io_error` with a clear hint (`workspace appears read-only; mount it :rw to enable writes`) — the file is never silently dropped. If `VAULT_WRITABLE` is unset, every write returns `not_writable` (403) before any path resolution, so a read-only deployment leaks nothing.
 
-What stays enforced even with writes on: the `.env*`/`credentials/`/`.openclaw/`/`.hermes/` blocklist, path-traversal rejection, frontmatter validation for identity types, optimistic-concurrency (`baseHash`) conflict detection, and a tamper-evident audit entry per write (`GET /vault/audit`, `~/.vault/<agent-id>/audit.log`). See [getting-started.md](getting-started.md#editing-identity-v2) for the edit journey and curl examples.
+What stays enforced even with writes on: the `.env*`/`credentials/`/`.openclaw/`/`.hermes/` blocklist, path-traversal rejection, frontmatter validation for identity types, optimistic-concurrency (`baseHash`) conflict detection, and a tamper-evident audit entry per write (`GET /vault/audit`, `~/.vault/<agent-id>/audit.log`). Each audit entry is also signed by the agent's `did:key` (V2.x), so `GET /vault/audit` reports `signed`/`signatureValid` and the trail can be verified with the public key alone. See [getting-started.md](getting-started.md#editing-identity-v2) for the edit journey and curl examples.
 
 ### Provision a fresh vessel for the V2 test
 

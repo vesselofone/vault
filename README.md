@@ -65,9 +65,10 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 
 ## What you get
 
-- **MCP tools**: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index` — plus `write_vault_file`, `add_frontmatter`, `validate_vault_file` when started `--writable` (V2)
-- **HTTP REST**: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health` — plus `PUT /vault/file`, `POST /vault/frontmatter`, `GET /vault/audit` when writable (V2)
+- **MCP tools**: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`, `get_vault_identity` — plus `write_vault_file`, `add_frontmatter`, `validate_vault_file` when started `--writable` (V2)
+- **HTTP REST**: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`, `GET /vault/identity` — plus `PUT /vault/file`, `POST /vault/frontmatter`, `GET /vault/audit` when writable (V2)
 - **Editable identity (V2)**: opt-in writes with a blocklist, path-traversal guard, frontmatter validation, optimistic-concurrency conflict detection, and a tamper-evident audit log — read-only stays the default
+- **Self-owned identity + signed audit (V2.x)**: each agent gets a verifiable `did:key` (Ed25519, minted locally, no registry); the audit log is signed by it so a third party can verify the trail with the public key alone — the private key never leaves the host
 - **BM25 search** over the agent's files with SQLite FTS5
 - **Type-aware view**: files are grouped as `memory`, `skill`, `session`, `canvas`, `cron`, `config`, `other`
 - **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small `RuntimeAdapter` interface
@@ -87,7 +88,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 
 ## Status
 
-Alpha. V1 (read-only observability) and V2 (editable identity — opt-in writes, validation, conditional writes, audit log, structured editors in both UIs) are implemented and covered by automated tests (unit, end-to-end, and CI). **Manual end-to-end verification — exercising the editors in a real browser and against a live agent — is still pending.** The HTTP REST surface and MCP tool names are stable. The schema (`agent-schema-v1`) is provisional until a second runtime adapter contributed from outside this repo lands.
+Alpha. V1 (read-only observability), V2 (editable identity — opt-in writes, validation, conditional writes, audit log, structured editors in both UIs), and V2.x (self-owned `did:key` identity + signed, publicly-verifiable audit log) are implemented and covered by automated tests (unit, end-to-end, and CI). **Manual end-to-end verification — exercising the editors in a real browser and against a live agent — is still pending.** The HTTP REST surface and MCP tool names are stable. The schema (`agent-schema-v1`) is provisional until a second runtime adapter contributed from outside this repo lands.
 
 Vault is sponsored by [Vessel](https://vesselofone.com), which uses it to render every customer's agent files in Studio. The Vessel monorepo is the canonical first consumer; everything Vessel needs from vault is what an external developer adding vault to their own agent will need.
 

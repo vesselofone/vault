@@ -21,7 +21,7 @@ Vault is a sidecar you *run* and talk to over a wire protocol — your code (in 
 }
 ```
 
-Read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`. With `--writable` (V2): `write_vault_file`, `add_frontmatter`, `validate_vault_file`.
+Read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`, `get_vault_identity` (the agent's self-owned `did:key`). With `--writable` (V2): `write_vault_file`, `add_frontmatter`, `validate_vault_file`.
 
 **HTTP REST + embedded UI** on `:18791`:
 
@@ -30,7 +30,12 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default \
   --runtime openclaw --http-port 18791
 ```
 
-Routes: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`, `GET /vault/version`. With `--writable` (V2): `PUT /vault/file`, `POST /vault/frontmatter`, `GET /vault/audit`. All `/vault/*` routes require `Authorization: Bearer <token>`. Open `http://localhost:18791/` for the UI.
+Routes: `GET /vault/tree`, `/vault/browse`, `/vault/file`, `/vault/search`, `POST /vault/refresh`, `GET /health`, `GET /vault/version`, `GET /vault/identity` (public; the agent's `did:key`). With `--writable` (V2): `PUT /vault/file`, `POST /vault/frontmatter`, `GET /vault/audit` (reports `signed`/`signatureValid`/`signerDid` alongside the HMAC `tampered` fields). All `/vault/*` routes except the public health/version/identity ones require `Authorization: Bearer <token>`. Open `http://localhost:18791/` for the UI.
+
+```bash
+# the agent's verifiable self-owned identity (no auth needed)
+curl -s localhost:18791/vault/identity   # → {"did":"did:key:z6Mk…","publicKeyMultibase":"z6Mk…"}
+```
 
 ## Configuration
 
@@ -44,6 +49,8 @@ Flags fall back to env vars, then defaults — so a container runs from `-e` alo
 | `--http-port` | `VAULT_HTTP_PORT` | unset → stdio |
 
 HTTP also reads `VAULT_AUTH_TOKEN` (or `OPENCLAW_GATEWAY_TOKEN`; auto-generated and persisted if unset), `VAULT_ALLOWED_ORIGINS`, `VAULT_BIND`, `VAULT_STALE_MS`, `VAULT_STATE_DIR`.
+
+Identity/audit keys are minted and persisted under `$VAULT_STATE_DIR/<agentId>/` on first use. Override them only for advanced/migration cases: `VAULT_AUDIT_KEY` (raw bytes) and `VAULT_IDENTITY_KEY` (a **PKCS8 PEM** Ed25519 private key — note the different format from `VAULT_AUDIT_KEY`).
 
 ## Docker
 
