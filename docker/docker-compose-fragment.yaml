@@ -5,18 +5,15 @@
 # consumer needs: pull the published image, mount the workspace, set a token.
 # No vault source is vendored — the image is the contract.
 #
-# ── Image pull (private package) ──────────────────────────────────────────────
-# The image lives at ghcr.io/vesselofone/vault and is PRIVATE, so the host must
-# authenticate to ghcr once before `docker compose pull`:
-#   echo "$GHCR_READ_TOKEN" | docker login ghcr.io -u <user> --password-stdin
-# where GHCR_READ_TOKEN is a token with `read:packages`. (On a GCP VM you can
-# bake this into the startup script / a credential helper.)
+# ── Image pull (public package) ───────────────────────────────────────────────
+# The image lives at ghcr.io/vesselofone/vault and is PUBLIC — no login needed.
+# `docker compose pull` (or `docker pull`) works anonymously.
 #
 # ── Required env on the host ──────────────────────────────────────────────────
 #   VAULT_AUTH_TOKEN        bearer token for /vault/* (OPENCLAW_GATEWAY_TOKEN is
 #                           accepted as a fallback; auto-generated if neither set)
 # ── Optional env ──────────────────────────────────────────────────────────────
-#   VAULT_VERSION           image tag — PIN IT (e.g. 0.2.0-rc.1). Default: latest
+#   VAULT_VERSION           image tag — PIN IT (e.g. 0.3.1). Default: latest
 #   VESSEL_AGENT_ID         agent identifier. Default: agent
 #   OPENCLAW_WORKSPACE_DIR  host workspace path. Default: /home/node/.openclaw/workspace
 #   VAULT_ALLOWED_ORIGINS   comma-separated CORS origins. Default: deny (use * for local)

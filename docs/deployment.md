@@ -12,7 +12,7 @@ You run vault and the only thing that talks to it is something else on the same 
 docker run \
   -p 127.0.0.1:18791:18791 \
   -v ~/.openclaw:/workspace:ro \
-  ghcr.io/vesselofone/vault:0.2.0-rc.1
+  ghcr.io/vesselofone/vault:0.3.1
 ```
 
 - Open `http://localhost:18791/` in your browser.
@@ -111,7 +111,7 @@ docker run \
   -v ~/.openclaw:/workspace:rw \
   -e VAULT_WRITABLE=true \
   -e VAULT_AUTH_TOKEN=$TOKEN \
-  ghcr.io/vesselofone/vault:0.2.0-rc.1
+  ghcr.io/vesselofone/vault:0.3.1
 ```
 
 If `VAULT_WRITABLE=true` but the mount is still `:ro`, the write lands an `io_error` with a clear hint (`workspace appears read-only; mount it :rw to enable writes`) — the file is never silently dropped. If `VAULT_WRITABLE` is unset, every write returns `not_writable` (403) before any path resolution, so a read-only deployment leaks nothing.
@@ -120,27 +120,24 @@ What stays enforced even with writes on: the `.env*`/`credentials/`/`.openclaw/`
 
 ### Provision a fresh vessel for the V2 test
 
-The one-page path to exercise V2 against a live agent. The image is a **private** ghcr package, so the host authenticates once, then runs the writable sidecar.
+The one-page path to exercise writes against a live agent. The image is a **public** ghcr package — just pull and run the writable sidecar (no `docker login`).
 
-1. **Authenticate to ghcr** (one-time on the host — the package is private):
-   ```bash
-   echo "$GHCR_READ_TOKEN" | docker login ghcr.io -u <user> --password-stdin   # token needs read:packages
-   ```
-2. **Run the writable sidecar** — directly, or by merging the [compose fragment](../docker/docker-compose-fragment.yaml) with `:rw` + `VAULT_WRITABLE`:
+1. **Run the writable sidecar** — directly, or by merging the [compose fragment](../docker/docker-compose-fragment.yaml) with `:rw` + `VAULT_WRITABLE`:
    ```bash
    docker run -d \
      -p 127.0.0.1:18791:18791 \
      -v <workspace>:/workspace:rw \
+     -v vault-state:/data -e VAULT_STATE_DIR=/data \
      -e VAULT_WRITABLE=true \
      -e VAULT_AUTH_TOKEN=$TOKEN \
-     ghcr.io/vesselofone/vault:0.2.0-rc.1
+     ghcr.io/vesselofone/vault:0.3.1
    ```
-3. **Verify the deploy took** before testing:
+2. **Verify the deploy took** before testing:
    ```bash
    curl https://<vessel>/health
-   # → {"ok":true,...,"vault":"0.2.0","writable":true}
+   # → {"ok":true,...,"vault":"0.3.1","writable":true,"identity":"did:key:z6Mk…"}
    ```
-   `vault:"0.2.0"` confirms it's the V2 image (not the old `0.1.0`); `writable:true` confirms writes are on. Then open `https://<vessel>/vault/ui`, edit a **scratch** file (e.g. `notes/v2-test.md`), and confirm the change + the audit entry — don't edit real identity files.
+   `vault:"0.3.1"` confirms it's the current image; `writable:true` confirms writes are on; `identity` is the agent's `did:key`. Then open `https://<vessel>/vault/ui`, edit a **scratch** file (e.g. `notes/test.md`), and confirm the change + the signed audit entry — don't edit real identity files.
 
 ## Three product patterns
 
@@ -199,7 +196,7 @@ When the UI lives on a different origin from the vault server (Pattern B's hoste
 ```bash
 docker run \
   -e VAULT_ALLOWED_ORIGINS=https://vesselofone.com,http://localhost:3000 \
-  ghcr.io/vesselofone/vault:0.2.0-rc.1
+  ghcr.io/vesselofone/vault:0.3.1
 ```
 
 `*` is accepted for fully-local installs but logged as a warning if combined with a short token. Empty (the default) means "deny browsers" — the safest failure mode for misconfigured deploys.
