@@ -1,7 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+// loadOrCreateIdentity logs an advisory on every fresh mint; silence it here and
+// expose the spy so the ephemeral test can assert on it.
+let errSpy: ReturnType<typeof vi.spyOn>;
+beforeEach(() => { errSpy = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+afterEach(() => { errSpy.mockRestore(); });
 import {
   loadOrCreateIdentity,
   base58btcEncode,
@@ -117,6 +123,18 @@ describe('loadOrCreateIdentity', () => {
   it('throws a clear error for a malformed VAULT_IDENTITY_KEY', () => {
     process.env['VAULT_IDENTITY_KEY'] = 'deadbeef-not-a-pem';
     expect(() => loadOrCreateIdentity(dir)).toThrow(/PKCS8 PEM/);
+  });
+
+  it('falls back to an ephemeral identity (no crash) when state cannot be persisted', () => {
+    // A FILE where the state dir should be → mkdir/write throws (read-only-FS proxy).
+    const blocker = path.join(dir, 'blocker');
+    fs.writeFileSync(blocker, 'x');
+    const id = loadOrCreateIdentity(blocker);
+    expect(id.did.startsWith('did:key:z')).toBe(true); // usable did this process
+    const sig = id.sign(Buffer.from('m'));
+    expect(id.verify(Buffer.from('m'), sig)).toBe(true); // signs/verifies in-process
+    expect(fs.existsSync(path.join(blocker, 'identity.key'))).toBe(false); // nothing persisted
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('EPHEMERAL')); // warned
   });
 });
 

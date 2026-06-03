@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,11 @@ function makeIdentity() {
   const id = loadOrCreateIdentity(dir);
   return { id, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+// loadOrCreateIdentity logs a fresh-mint advisory; silence it across this file.
+let errSpy: ReturnType<typeof vi.spyOn>;
+beforeAll(() => { errSpy = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+afterAll(() => { errSpy.mockRestore(); });
 
 describe('AuditLog append + read', () => {
   let dir: string;

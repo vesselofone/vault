@@ -73,8 +73,11 @@ That is the complete journey today: **see and search the files that govern your 
 docker run -d \
   -p 127.0.0.1:18791:18791 \
   -v ~/.openclaw/workspace:/workspace:ro \
-  ghcr.io/vesselofone/vault:v0.1.0
+  -v vault-state:/data -e VAULT_STATE_DIR=/data \
+  ghcr.io/vesselofone/vault:0.3.0
 ```
+
+The `vault-state` volume holds the agent's small durable state — its `did:key` identity, the audit signing key, and the audit log. **Keep it:** without it, the agent re-mints a new identity (and a fresh audit chain) every time the container is recreated. (Only that state needs to persist; the search index regenerates from the workspace and the auth token regenerates.) For a stateless deployment, inject a stable `VAULT_IDENTITY_KEY` instead — see [deployment.md](deployment.md).
 
 or without Docker:
 

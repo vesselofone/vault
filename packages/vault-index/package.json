@@ -1,6 +1,6 @@
 {
   "name": "@vessel/vault-index",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Runtime-side file scanner and FTS5 indexer for agent workspaces",
   "license": "MIT",
   "type": "module",

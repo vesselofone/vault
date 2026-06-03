@@ -138,9 +138,26 @@ export interface AgentIdentity extends AuditSigner, AuditVerifier {
  * (identity discontinuity); back up ~/.vault/<agentId>/identity.key to keep it.
  */
 export function loadOrCreateIdentity(stateDir: string): AgentIdentity {
-  const priv = loadOrCreatePrivateKey(stateDir);
+  const { key: priv, source } = loadOrCreatePrivateKey(stateDir);
   const pub = createPublicKey(priv);
   const { did, publicKeyMultibase } = encodeDidKey(rawEd25519Pub(pub));
+
+  // Surface a freshly-minted or ephemeral identity at boot — both signal that
+  // the did (and the audit chain) will reset on container recreate unless the
+  // operator persists the state dir or sets VAULT_IDENTITY_KEY.
+  if (source === 'ephemeral') {
+    console.error(
+      `[vault] WARNING: could not persist the agent identity key (read-only filesystem and no VAULT_IDENTITY_KEY). ` +
+        `Using an EPHEMERAL identity ${did} for this process — it WILL change on restart. ` +
+        `Set VAULT_IDENTITY_KEY (a PKCS8 PEM) for a stable identity.`,
+    );
+  } else if (source === 'minted') {
+    console.error(
+      `[vault] minted a new agent identity ${did} at ${path.join(stateDir, 'identity.key')}. ` +
+        `Persist this directory (e.g. a mounted volume) or set VAULT_IDENTITY_KEY, ` +
+        `or the did and audit chain reset on every container recreate/redeploy.`,
+    );
+  }
 
   const verifierCache = new Map<string, KeyObject>();
 
@@ -245,11 +262,18 @@ export function verifyAuditTrail(
   return { signed, signatureValid: signatureTamperedAt === null, signatureTamperedAt, unsignedAt };
 }
 
-function loadOrCreatePrivateKey(stateDir: string): KeyObject {
+// Where the identity key came from — drives the boot log in loadOrCreateIdentity.
+//   env       — VAULT_IDENTITY_KEY (stable, no disk)
+//   file      — loaded from <stateDir>/identity.key (stable)
+//   minted    — freshly generated AND persisted (stable iff the dir persists)
+//   ephemeral — freshly generated but could NOT be persisted (changes on restart)
+type KeySource = 'env' | 'file' | 'minted' | 'ephemeral';
+
+function loadOrCreatePrivateKey(stateDir: string): { key: KeyObject; source: KeySource } {
   const fromEnv = process.env['VAULT_IDENTITY_KEY'];
   if (fromEnv) {
     try {
-      return createPrivateKey(fromEnv);
+      return { key: createPrivateKey(fromEnv), source: 'env' };
     } catch (err) {
       throw new Error(
         'VAULT_IDENTITY_KEY must be a PKCS8 PEM Ed25519 private key (unlike VAULT_AUDIT_KEY, this is a PEM, not raw bytes): ' +
@@ -261,12 +285,20 @@ function loadOrCreatePrivateKey(stateDir: string): KeyObject {
   const keyPath = path.join(stateDir, 'identity.key');
   if (fs.existsSync(keyPath)) {
     const pem = fs.readFileSync(keyPath, 'utf8');
-    if (pem.trim()) return createPrivateKey(pem);
+    if (pem.trim()) return { key: createPrivateKey(pem), source: 'file' };
   }
 
   const { privateKey } = generateKeyPairSync('ed25519');
-  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
-  fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(keyPath, pem, { mode: 0o600 });
-  return privateKey;
+  try {
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(keyPath, pem, { mode: 0o600 });
+    return { key: privateKey, source: 'minted' };
+  } catch {
+    // Read-only / immutable filesystem and no VAULT_IDENTITY_KEY: keep eager but
+    // don't crash the boot. Serve with this in-process keypair — the did is valid
+    // for this run but changes on restart. The fix is a writable state dir or
+    // VAULT_IDENTITY_KEY (loadOrCreateIdentity warns).
+    return { key: privateKey, source: 'ephemeral' };
+  }
 }

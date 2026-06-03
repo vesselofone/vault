@@ -1,6 +1,6 @@
 {
   "name": "@vessel/vault-ui-react",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "React component for browsing an agent's vault over the HTTP REST API — <VaultCard endpoint token />",
   "license": "MIT",
   "type": "module",
