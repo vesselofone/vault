@@ -39,9 +39,11 @@ Three shapes — same binary, same data model.
 ```bash
 docker run -d \
   -v ~/.openclaw/workspace:/workspace:ro \
+  -v vault-state:/data -e VAULT_STATE_DIR=/data \
   -p 127.0.0.1:18791:18791 \
   -e VAULT_AUTH_TOKEN=$(openssl rand -hex 32) \
-  ghcr.io/vesselofone/vault:v0.1.0
+  ghcr.io/vesselofone/vault:0.3.1
+# → open http://localhost:18791  (public image — no docker login)
 ```
 
 **npm (for local agents, MCP clients, and CI)**
