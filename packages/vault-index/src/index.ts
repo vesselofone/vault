@@ -21,6 +21,16 @@ export { validateFrontmatter, hasContract } from './schemas.js';
 export type { FieldIssue } from './schemas.js';
 export { AuditLog, loadOrCreateKey } from './audit.js';
 export type { AuditEntry, AuditReadResult, AuditAppendInput } from './audit.js';
+export {
+  loadOrCreateIdentity,
+  base58btcEncode,
+  base58btcDecode,
+  publicKeyFromDid,
+  verifyAuditSignature,
+  verifyAuditEntry,
+  verifyAuditTrail,
+} from './identity.js';
+export type { AgentIdentity, AuditSigner, AuditVerifier, AuditTrailVerification } from './identity.js';
 export type { VaultEntry, VaultIndex, RuntimeId, FileType, RuntimeAdapter, AdapterFile } from './types.js';
 export type { SearchResult } from './fts.js';
 

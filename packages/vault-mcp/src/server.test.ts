@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -35,6 +35,25 @@ async function listenOnRandomPort(server: http.Server): Promise<number> {
 async function closeServer(server: http.Server): Promise<void> {
   await new Promise<void>(r => server.close(() => r()));
 }
+
+// Isolate vault state (identity.key / audit.key / token) to a throwaway dir for
+// the whole file. createHttpServer/createVaultServer mint the agent's identity
+// at construction (loadOrCreateIdentity), so without this every server-creating
+// suite would write ~/.vault/<agentId>/ on the dev or CI machine. The
+// write-surface suite sets its own VAULT_STATE_DIR on top of this and restores
+// to it, so the two compose.
+let fileStateDir: string;
+let prevFileStateDir: string | undefined;
+beforeAll(() => {
+  fileStateDir = mkdtempSync(path.join(os.tmpdir(), 'vault-test-state-'));
+  prevFileStateDir = process.env['VAULT_STATE_DIR'];
+  process.env['VAULT_STATE_DIR'] = fileStateDir;
+});
+afterAll(() => {
+  if (prevFileStateDir === undefined) delete process.env['VAULT_STATE_DIR'];
+  else process.env['VAULT_STATE_DIR'] = prevFileStateDir;
+  rmSync(fileStateDir, { recursive: true, force: true });
+});
 
 describe('createHttpServer — auth', () => {
   let workspaceDir: string;

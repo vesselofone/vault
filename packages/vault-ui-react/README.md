@@ -40,6 +40,10 @@ export function Agent() {
 
 When the server is started `--writable`, the card shows an **Edit** affordance (it queries `GET /health` for the `writable` capability — pass `readOnly` to suppress it regardless). `memory`/`skill` files open a structured frontmatter-field editor (saved via `POST /vault/frontmatter`, which preserves the body and nested fields); any text file can be edited raw (saved via `PUT /vault/file`). Edits carry the file's content hash, so a concurrent change surfaces a **conflict** prompt (409) rather than silently clobbering; invalid frontmatter shows the offending field inline (422).
 
+### Agent identity (V2.x)
+
+The card footer shows the agent's self-owned `did:key` (from `GET /vault/identity`, public) and an audit **trust badge** (from `GET /vault/audit`): `✓ audit signed & verified`, `⚠ signature invalid`, or `audit: unsigned`. The badge reflects the server's *self-reported* signature state — a browser can't run `node:crypto`, so a **zero-trust** consumer should re-verify each signature server-side with `verifyAuditSignature` from [`@vessel/vault-index/verify`](https://www.npmjs.com/package/@vessel/vault-index).
+
 ### Theming
 
 Override any of these CSS custom properties on a parent element:
@@ -68,6 +72,8 @@ const vault = createVaultClient('http://localhost:18791', token);
 const entries = await vault.tree();
 const file = await vault.file('memory/SOUL.md');
 const hits = await vault.search('deployment');
+const id = await vault.identity();              // { did, publicKeyMultibase }
+const trail = await vault.audit({ limit: 50 });  // signed, signatureValid, entries, …
 ```
 
 ## License

@@ -92,13 +92,15 @@ Both transports invoke the same indexer functions. There is no second source of 
 | `read_vault_file(path)` | Text content (UTF-8) or base64 (images). Blocklist applied. |
 | `search_vault(query, types?, limit?)` | BM25 FTS5 search with excerpts, optional type filter |
 | `refresh_index()` | Force a re-scan of the workspace |
+| `get_vault_identity()` *(V2.x+)* | The agent's self-owned verifiable identity (`did:key`). Read-only. |
 
 ### HTTP routes
 
 | Method + path | Returns |
 |---|---|
-| `GET /health` | `{ ok: true, version, indexedAt }` |
+| `GET /health` | `{ ok: true, agentId, runtime, vault, writable, identity }` (`identity` = the agent's `did:key`, V2.x+) |
 | `GET /vault/version` | `{ vault, schema, runtime }` |
+| `GET /vault/identity` *(V2.x+)* | `{ did, publicKeyMultibase }` — public, no auth (the did is public) |
 | `GET /vault/tree?depth=N` | Tree JSON |
 | `GET /vault/browse?path=…` | Directory listing |
 | `GET /vault/file?path=…` | Content (text or base64) |
@@ -162,14 +164,17 @@ The full type and frontmatter contract is in [agent-format.md](agent-format.md).
 
 ## Storage
 
-Two things land on disk besides the workspace itself:
+A few things land on disk besides the workspace itself:
 
 | Path | What |
 |---|---|
 | `~/.vault/<agentId>/index.db` | SQLite FTS5 index, regenerated lazily on stale (5-min window) |
 | `~/.vault/<agentId>/audit.log` *(V2+)* | Append-only write audit |
+| `~/.vault/<agentId>/audit.key` *(V2+)* | Per-agent HMAC key (0600), generated on first write |
+| `~/.vault/<agentId>/identity.key` *(V2.x+)* | The agent's Ed25519 private key (0600, PKCS8 PEM), minted on first start. Backs the self-owned `did:key`. **Never** written to an export bundle. |
+| `~/.vault/<agentId>/token` | Bearer auth token (0600) for the HTTP surface |
 
-Both are vault-owned. Vault never writes elsewhere outside the workspace it was pointed at, and even there only on explicit V2+ write calls. Removing vault means `rm -rf ~/.vault/` and stopping the process; nothing else.
+All are vault-owned. Vault never writes elsewhere outside the workspace it was pointed at, and even there only on explicit V2+ write calls. Removing vault means `rm -rf ~/.vault/` and stopping the process; nothing else — note that this also discards `identity.key`, so the agent re-mints a new `did:key` (identity discontinuity). To preserve a stable identity across a move, back up `identity.key` (or use Vessel-hosted storage).
 
 ## Auth
 
@@ -196,6 +201,7 @@ Tokens are compared in constant time. There is no token rotation in V1 — resta
 - **Hard blocklist.** `.env*`, `credentials/`, and adapter-declared immutable paths cannot be read or written via any transport.
 - **No network egress by default.** Vault makes no outbound calls. Pattern B registration (V5) is initiated by the user, not by vault — vault hands the user a token to paste into Vessel; no agent-driven outbound connection.
 - **Audit log on every write (V2+).** Tampering with the audit log is detected on next read (HMAC chain).
+- **Signed audit log (V2.x+).** Each entry is additionally signed (Ed25519) over its `chainHmac` by the agent's `did:key` identity. This adds **public verifiability**: a third party verifies the trail with the public did alone — no shared secret — which the HMAC chain alone cannot offer. It does **not** provide non-repudiation against the key-holder (the operator holds the private key); that would need external anchoring (e.g. publishing chain heads to an append-only external log), which is deferred — the hook is the latest `chainHmac`. A missing signature is tolerated, never treated as tampering (legacy logs stay valid).
 - **No agent-level data leaves the host without the user enabling relay or export.**
 
 ### Bundle-import threat model *(V3+)*

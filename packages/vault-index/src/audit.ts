@@ -1,14 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
+import type { AuditSigner, AuditVerifier } from './identity.js';
 
 // Append-only, HMAC-chained audit log (invariant #7: tamper-evident). One JSONL
 // line per successful write, under ~/.vault/<agentId>/audit.log. Each entry's
 // chainHmac signs (prevChainHmac + the entry's content), so altering, removing,
 // or reordering any line breaks the chain from that point on — detected on read.
 //
-// The key never leaves the host. Without it, tampering by anyone who can't
+// The HMAC key never leaves the host. Without it, tampering by anyone who can't
 // forge HMAC-SHA256 is detectable; it is not an access-control mechanism.
+//
+// When an AuditSigner (the agent's Ed25519 did:key identity) is supplied, each
+// entry additionally carries an Ed25519 signature over its chainHmac. This adds
+// PUBLIC VERIFIABILITY: a third party (auditor/regulator) verifies the log with
+// the public did alone, no shared secret. It does NOT provide non-repudiation
+// against the key-holder (the operator holds the private key and could re-sign a
+// doctored log from scratch). True operator non-repudiation needs external
+// anchoring — periodically publishing the latest chainHmac head to an append-only
+// external log / timestamping authority. Deferred; the natural hook is the
+// chainHmac of the latest entry (exposed via the tail after append()).
 
 const GENESIS = 'vault-audit-genesis-v1';
 const LOG_PREFIX = '[vault]';
@@ -23,12 +34,25 @@ export interface AuditEntry {
   reason?: string;
   prevChainHmac: string;
   chainHmac: string;
+  // Ed25519 signature (hex) over Buffer.from(chainHmac), and the signer's
+  // did:key. Both are OPTIONAL and appended after chainHmac — they are absent
+  // from bodyOf(), so the HMAC value is unchanged and legacy/unsigned logs stay
+  // valid. signerDid lets read() verify a span signed by a prior identity.
+  sig?: string;
+  signerDid?: string;
 }
 
 export interface AuditReadResult {
   entries: AuditEntry[];
-  // seq of the first entry whose chain does not verify, or null if intact.
+  // seq of the first entry whose HMAC chain does not verify, or null if intact.
   tamperedAt: number | null;
+  // Whether any entry carried a signature.
+  signed: boolean;
+  // seq of the first entry with a signature that does NOT verify, or null.
+  // A MISSING signature is never a tamper (see unsignedAt) — only an invalid one.
+  signatureTamperedAt: number | null;
+  // seq of the first entry lacking a signature (legacy/unsigned), or null.
+  unsignedAt: number | null;
 }
 
 export interface AuditAppendInput {
@@ -86,6 +110,7 @@ export class AuditLog {
   private readonly dir: string;
   private readonly logPath: string;
   private readonly providedKey: Buffer | undefined;
+  private readonly signer: (AuditSigner & AuditVerifier) | undefined;
   private keyCache: Buffer | null = null;
   // Cached after the first read so subsequent appends are O(1) — this instance
   // is the sole appender (one process owns the log), so the in-memory tail stays
@@ -95,10 +120,14 @@ export class AuditLog {
   // providedKey overrides the persisted key (used in tests / explicit config).
   // When omitted, the key is loaded/created lazily on first append or read, so a
   // read-only server never touches the audit dir.
-  constructor(auditDir: string, providedKey?: Buffer) {
+  // signer (the agent's did:key identity) is optional: when present, each entry
+  // is signed over its chainHmac for public verifiability. read() uses it to
+  // verify signatures too.
+  constructor(auditDir: string, providedKey?: Buffer, signer?: AuditSigner & AuditVerifier) {
     this.dir = auditDir;
     this.logPath = path.join(auditDir, 'audit.log');
     this.providedKey = providedKey;
+    this.signer = signer;
   }
 
   private key(): Buffer {
@@ -158,6 +187,17 @@ export class AuditLog {
     };
     const chainHmac = this.hmac(lastChainHmac, body);
     const entry: AuditEntry = { ...body, prevChainHmac: lastChainHmac, chainHmac };
+    // Sign the chain head when an identity is present. A signing failure must NOT
+    // lose the entry — the HMAC entry is independently valid and the write already
+    // landed; read() tolerates an unsigned entry (unsignedAt).
+    if (this.signer) {
+      try {
+        entry.sig = this.signer.sign(Buffer.from(chainHmac)).toString('hex');
+        entry.signerDid = this.signer.did;
+      } catch (err) {
+        console.error(`${LOG_PREFIX} audit signing failed (entry left unsigned): seq ${entry.seq}`, err);
+      }
+    }
     // `mode` applies only when this call creates the file; the first append makes
     // it 0600, later appends inherit it.
     fs.appendFileSync(this.logPath, JSON.stringify(entry) + '\n', { mode: 0o600 });
@@ -171,11 +211,16 @@ export class AuditLog {
     try {
       raw = fs.readFileSync(this.logPath, 'utf8');
     } catch {
-      return { entries: [], tamperedAt: null };
+      return { entries: [], tamperedAt: null, signed: false, signatureTamperedAt: null, unsignedAt: null };
     }
     const lines = raw.split('\n').filter(l => l.trim());
     const entries: AuditEntry[] = [];
     let tamperedAt: number | null = null;
+    // Signature verification runs independently of the HMAC chain: a missing sig
+    // is never a tamper (legacy/unsigned tolerated), only an invalid one is.
+    let signed = false;
+    let signatureTamperedAt: number | null = null;
+    let unsignedAt: number | null = null;
     let prev = GENESIS;
 
     for (const line of lines) {
@@ -191,6 +236,20 @@ export class AuditLog {
       if (tamperedAt === null && (e.prevChainHmac !== prev || e.chainHmac !== expected)) {
         tamperedAt = e.seq;
       }
+
+      if (e.sig !== undefined) {
+        signed = true;
+        // Verify the recorded signature against the recorded chainHmac (what was
+        // signed). When no verifier is available we can't check it — leave the
+        // signatureTamperedAt untouched rather than false-flag.
+        if (this.signer && signatureTamperedAt === null) {
+          const ok = this.signer.verify(Buffer.from(e.chainHmac), Buffer.from(e.sig, 'hex'), e.signerDid);
+          if (!ok) signatureTamperedAt = e.seq;
+        }
+      } else if (unsignedAt === null) {
+        unsignedAt = e.seq;
+      }
+
       entries.push(e);
       // Advance using the recorded chainHmac so a single edit flags exactly the
       // first broken link rather than cascading to every later entry.
@@ -198,6 +257,6 @@ export class AuditLog {
     }
 
     const out = opts.limit !== undefined ? entries.slice(-opts.limit) : entries;
-    return { entries: out, tamperedAt };
+    return { entries: out, tamperedAt, signed, signatureTamperedAt, unsignedAt };
   }
 }

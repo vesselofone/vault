@@ -11,6 +11,7 @@ It powers [`@vessel/vault-mcp`](https://www.npmjs.com/package/@vessel/vault-mcp)
 - Parses YAML frontmatter and extracts a description
 - Indexes content into SQLite FTS5 for BM25 search
 - Serves a cached index with a configurable stale window
+- Mints the agent's self-owned `did:key` identity (`loadOrCreateIdentity`) and signs the tamper-evident audit log (`AuditLog`) with it — Ed25519, registry-less, the private key never leaves the host
 
 ## Install
 
@@ -30,6 +31,25 @@ const index = await indexer.getIndex();      // { entries: [...] } — rebuilds 
 const hits = indexer.search('deployment');   // BM25 results with excerpts
 indexer.dispose();
 ```
+
+### Verifying an audit trail (zero-trust, no indexer)
+
+A consumer that only needs to verify an agent's signed audit log can import the
+pure verification entry point — `node:crypto` only, no SQLite, no file scanning:
+
+```ts
+import { verifyAuditSignature } from '@vessel/vault-index/verify';
+
+// did from GET /vault/identity; entry from GET /vault/audit
+const ok = verifyAuditSignature(did, entry.chainHmac, entry.sig);
+// or verify a whole trail against a pinned did:
+import { verifyAuditTrail } from '@vessel/vault-index/verify';
+const { signatureValid, signatureTamperedAt } = verifyAuditTrail(did, entries);
+```
+
+Contract: `sig = hex(Ed25519_sign(Buffer.from(chainHmac, 'utf8')))`. Re-verifying
+yourself (rather than trusting the server's `signatureValid`) is the zero-trust
+posture — the signed-bytes definition lives in vault so it can't drift.
 
 ### Adding a runtime
 

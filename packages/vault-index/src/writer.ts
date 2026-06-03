@@ -7,6 +7,7 @@ import { resolveWorkspacePath, isWriteBlocked } from './paths.js';
 import { hashContent, hashesEqual } from './hash.js';
 import { validateVaultFile } from './validate.js';
 import { AuditLog, type AuditReadResult } from './audit.js';
+import type { AuditSigner, AuditVerifier } from './identity.js';
 
 export interface WriterOptions {
   writable: boolean;
@@ -16,6 +17,9 @@ export interface WriterOptions {
   auditDir?: string;
   // Overrides the persisted/env HMAC key (mainly for tests).
   hmacKey?: Buffer;
+  // The agent's did:key identity. When set, audit entries are additionally
+  // signed for public verifiability (verify with the public did, no shared key).
+  signer?: AuditSigner & AuditVerifier;
 }
 
 export interface WriteContext {
@@ -54,13 +58,15 @@ export class VaultWriter {
     this.opts = opts;
     // The key is loaded/created lazily on first append, so constructing the log
     // for a read-only or never-written server touches no disk.
-    if (opts.auditDir) this.audit = new AuditLog(opts.auditDir, opts.hmacKey);
+    if (opts.auditDir) this.audit = new AuditLog(opts.auditDir, opts.hmacKey, opts.signer);
   }
 
   // Read the audit trail (for GET /vault/audit). Returns an empty, untampered
   // result when auditing is disabled so callers need no special-casing.
   readAudit(opts: { limit?: number } = {}): AuditReadResult {
-    if (!this.audit) return { entries: [], tamperedAt: null };
+    if (!this.audit) {
+      return { entries: [], tamperedAt: null, signed: false, signatureTamperedAt: null, unsignedAt: null };
+    }
     return this.audit.read(opts);
   }
 

@@ -11,4 +11,7 @@ export type {
   HealthResponse,
   WriteResponse,
   WriteErrorBody,
+  IdentityResponse,
+  AuditResponse,
+  AuditEntry,
 } from './types.js';
