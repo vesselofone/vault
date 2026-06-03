@@ -18,7 +18,7 @@ Before the journeys, the one idea that ties them together: **vault is a sidecar 
 
 That means you reach it one of these ways, never by compiling it into your codebase:
 
-- **Run the process** — `docker run … ghcr.io/vesselofone/vault` or `npx @vessel/vault-mcp serve …`.
+- **Run the process** — `docker run … ghcr.io/vesselofone/vault` or `npx @vesselofone/vault serve …`.
 - **Let an MCP client spawn it** — Claude Desktop / Cursor launch it on demand over stdio (no server to babysit, no token).
 - **Call it over HTTP from any language** — e.g. Python:
   ```python
@@ -26,7 +26,7 @@ That means you reach it one of these ways, never by compiling it into your codeb
   r = requests.get("http://localhost:18791/vault/tree",
                    headers={"Authorization": f"Bearer {token}"})
   ```
-- **`npm install` only if** you're a Node host embedding the raw indexer (`@vessel/vault-index`) — the rare case, not the norm.
+- **`npm install` only if** you're a Node host embedding the raw indexer (`@vesselofone/vault`) — the rare case, not the norm.
 
 Full detail — the two surfaces, the polyglot story, and why runtime adapters are the one TypeScript-only part — is in [architecture.md](architecture.md#distribution-and-consumption-model).
 
@@ -82,7 +82,7 @@ The `vault-state` volume holds the agent's small durable state — its `did:key`
 or without Docker:
 
 ```bash
-npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime openclaw
+npx @vesselofone/vault serve --workspace ~/.openclaw/workspace/default --runtime openclaw
 ```
 
 (Use `--runtime hermes` for Hermes. OpenClaw and Hermes are the runtimes that ship today; new runtimes plug in via the `RuntimeAdapter` interface — see [architecture.md](architecture.md#adapter-contract).)
@@ -98,7 +98,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
   "mcpServers": {
     "vault": {
       "command": "npx",
-      "args": ["@vessel/vault-mcp", "serve", "--workspace", "/path/to/agent"]
+      "args": ["@vesselofone/vault", "serve", "--workspace", "/path/to/agent"]
     }
   }
 }
@@ -113,7 +113,7 @@ You get five read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `s
 Vault is read-only until you opt in. Start it `--writable` (and, under Docker, mount the workspace `:rw` — see [deployment.md](deployment.md#enabling-writes-v2--editable-identity)):
 
 ```bash
-npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --http-port 18791 --writable
+npx @vesselofone/vault serve --workspace ~/.openclaw/workspace/default --http-port 18791 --writable
 ```
 
 Now the MCP client gains `write_vault_file`, `add_frontmatter`, and `validate_vault_file` alongside the read tools, and the HTTP surface gains write routes. The edit flow is **read the hash, then write it back** so a concurrent change can't be silently clobbered:

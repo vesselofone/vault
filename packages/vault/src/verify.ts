@@ -2,7 +2,7 @@
 // agent-side key minting. Lets a consumer (e.g. a console rendering a zero-trust
 // trust badge) verify an agent's audit trail from the public did alone:
 //
-//   import { verifyAuditSignature } from '@vessel/vault-index/verify';
+//   import { verifyAuditSignature } from '@vesselofone/vault/verify';
 //   const ok = verifyAuditSignature(did, entry.chainHmac, entry.sig);
 //
 // Re-exports only the verification helpers (not loadOrCreateIdentity, which

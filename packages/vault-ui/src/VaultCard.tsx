@@ -144,7 +144,7 @@ export function VaultCard(props: VaultCardProps): ReactElement {
   // the token, so the trust badge only appears when the caller can read the
   // trail. The badge reflects the server's SELF-REPORTED signature state — a
   // browser can't run node:crypto, so zero-trust re-verification is a
-  // server-side consumer's job (see `@vessel/vault-index/verify`), not this
+  // server-side consumer's job (see `@vesselofone/vault/verify`), not this
   // component's.
   useEffect(() => {
     const ctrl = new AbortController();

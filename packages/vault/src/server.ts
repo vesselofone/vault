@@ -15,9 +15,9 @@ import {
   mergeFrontmatter,
   loadOrCreateIdentity,
   type AgentIdentity,
-} from '@vessel/vault-index';
+} from './index.js';
 
-export const VAULT_VERSION = '0.3.0';
+export const VAULT_VERSION = '0.3.1';
 export const SCHEMA_VERSION = 'vault-v1';
 const HTTP_LOG_PREFIX = '[vault]';
 
@@ -39,7 +39,7 @@ export interface HttpServerOptions {
   serveUi?: boolean;
 }
 
-// Blocklist is shared with the write path via @vessel/vault-index's paths.ts —
+// Blocklist is shared with the write path via @vesselofone/vault's paths.ts —
 // single source of truth (invariants #2/#4). Read routes use the read blocklist.
 const isBlocked = isReadBlocked;
 
@@ -80,7 +80,7 @@ export function createVaultServer(config: VaultServerConfig): McpServer {
   const writer = new VaultWriter(indexer, adapter, writerOptions(config, identity));
 
   const server = new McpServer({
-    name: 'vault-mcp',
+    name: 'vault',
     version: VAULT_VERSION,
   });
 

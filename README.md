@@ -23,10 +23,10 @@ The format stays open and the local download stays free, so you can always walk 
 
 Vault is a **sidecar you run, not a library you link into your app**. Your code talks to a vault *process* over a wire protocol, so the consumer can be in any language — only vault itself is Node.
 
-- **Run it** — `docker run … ghcr.io/vesselofone/vault` or `npx @vessel/vault-mcp serve …`. Nothing gets installed into your codebase.
+- **Run it** — `docker run … ghcr.io/vesselofone/vault` or `npx @vesselofone/vault serve …`. Nothing gets installed into your codebase.
 - **Or have an MCP client spawn it** — Claude Desktop / Cursor launch it on demand over stdio.
 - **Talk to it from anything** — call the HTTP REST API from Python, Go, curl, a browser, anywhere.
-- **`npm install` only if** you're a Node host embedding the raw indexer (`@vessel/vault-index`) — the exception, not the path.
+- **`npm install` only if** you're a Node host embedding the raw indexer (`@vesselofone/vault`) — the exception, not the path.
 
 See [docs/architecture.md](docs/architecture.md#distribution-and-consumption-model) for the full model.
 
@@ -47,7 +47,7 @@ docker run -d \
 **npm (for local agents, MCP clients, and CI)**
 
 ```bash
-npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime openclaw
+npx @vesselofone/vault serve --workspace ~/.openclaw/workspace/default --runtime openclaw
 ```
 
 **MCP stdio (Claude Desktop, Cursor, any MCP-aware client)**
@@ -57,7 +57,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
   "mcpServers": {
     "vault": {
       "command": "npx",
-      "args": ["@vessel/vault-mcp", "serve", "--workspace", "/path/to/agent"]
+      "args": ["@vesselofone/vault", "serve", "--workspace", "/path/to/agent"]
     }
   }
 }
@@ -72,8 +72,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 - **BM25 search** over the agent's files with SQLite FTS5
 - **Type-aware view**: files are grouped as `memory`, `skill`, `session`, `canvas`, `cron`, `config`, `other`
 - **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small `RuntimeAdapter` interface
-- **Embedded UI**: the same process serves an HTML file browser at `GET /` and `/vault/ui`, with a settings panel and file-type filter, that live-updates as the agent works
-- **React component**: `@vessel/vault-ui-react` — `<VaultCard endpoint token />` for embedding the browser in any React host (Studio, dashboards), themeable via CSS variables
+- **Embedded UI, included**: the same process serves a full HTML file browser at `GET /` and `/vault/ui` — browse, search, edit, and see the agent's `did:key` + verified-audit badge. No separate install; to embed it elsewhere, iframe `/vault/ui`. (A React `<VaultCard/>` lives in the repo under `packages/vault-ui` but is unpublished/internal.)
 
 ## Documentation
 

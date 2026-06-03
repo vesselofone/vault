@@ -1,19 +1,18 @@
-# @vessel/vault-ui-react
+# @vesselofone/vault-ui
 
-A React component for browsing an agent's [vault](https://github.com/vesselofone/vault) over its HTTP REST API. One component, one prop API — drop it into any React app (Studio, a dashboard, your own host) and point it at a running vault.
+> ⚠️ **Private / unpublished (as of v0.3.1).** The shipped UI is the **embedded**
+> one served by `@vesselofone/vault` at `/vault/ui` — `npx @vesselofone/vault serve …`
+> gives a full browser with zero extra install. To embed the browser in your own
+> app, **iframe `/vault/ui`** or build against the [HTTP wire](../../docs/integrating.md).
+> This React component is kept here as internal source for possible later revival;
+> it is not published to npm.
 
-No Vessel-monorepo dependencies. No hard-coded brand colors — theme it with CSS variables.
-
-## Install
-
-```bash
-npm install @vessel/vault-ui-react react react-dom
-```
+A React component for browsing an agent's [vault](https://github.com/vesselofone/vault) over its HTTP REST API. One component, one prop API. No hard-coded brand colors — theme it with CSS variables.
 
 ## Usage
 
 ```tsx
-import { VaultCard } from '@vessel/vault-ui-react';
+import { VaultCard } from '@vesselofone/vault-ui';
 
 export function Agent() {
   return (
@@ -42,7 +41,7 @@ When the server is started `--writable`, the card shows an **Edit** affordance (
 
 ### Agent identity (V2.x)
 
-The card footer shows the agent's self-owned `did:key` (from `GET /vault/identity`, public) and an audit **trust badge** (from `GET /vault/audit`): `✓ audit signed & verified`, `⚠ signature invalid`, or `audit: unsigned`. The badge reflects the server's *self-reported* signature state — a browser can't run `node:crypto`, so a **zero-trust** consumer should re-verify each signature server-side with `verifyAuditSignature` from [`@vessel/vault-index/verify`](https://www.npmjs.com/package/@vessel/vault-index).
+The card footer shows the agent's self-owned `did:key` (from `GET /vault/identity`, public) and an audit **trust badge** (from `GET /vault/audit`): `✓ audit signed & verified`, `⚠ signature invalid`, or `audit: unsigned`. The badge reflects the server's *self-reported* signature state — a browser can't run `node:crypto`, so a **zero-trust** consumer should re-verify each signature server-side with `verifyAuditSignature` from [`@vesselofone/vault/verify`](https://www.npmjs.com/package/@vesselofone/vault).
 
 ### Theming
 
@@ -66,7 +65,7 @@ Override any of these CSS custom properties on a parent element:
 If you want the data without the UI:
 
 ```ts
-import { createVaultClient } from '@vessel/vault-ui-react';
+import { createVaultClient } from '@vesselofone/vault-ui';
 
 const vault = createVaultClient('http://localhost:18791', token);
 const entries = await vault.tree();

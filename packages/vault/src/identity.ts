@@ -110,8 +110,8 @@ export function publicKeyFromDid(did: string): KeyObject {
   });
 }
 
-// Signs audit entries. Declared here (in vault-index) so audit.ts can depend on
-// it without vault-index ever importing vault-mcp.
+// Signs audit entries. Declared in this module so audit.ts can depend on the
+// interface without a circular import (audit ← identity, never the reverse).
 export interface AuditSigner {
   readonly did: string;
   sign(data: Buffer): Buffer;
@@ -205,7 +205,7 @@ function verifyWithKey(pub: KeyObject, chainHmac: string, sigHex: string): boole
  * The low-level primitive. Verify a hex Ed25519 signature over a `chainHmac`
  * string against a `did:key`. Contract (from audit.ts, kept here so it can't
  * drift in a consumer): `sig = hex(Ed25519_sign(Buffer.from(chainHmac, 'utf8')))`.
- * Pure node:crypto — no fs, no SQLite. Importable via `@vessel/vault-index/verify`.
+ * Pure node:crypto — no fs, no SQLite. Importable via `@vesselofone/vault/verify`.
  */
 export function verifyAuditSignature(did: string, chainHmac: string, sigHex: string): boolean {
   let pub: KeyObject;

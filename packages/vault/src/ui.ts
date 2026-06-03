@@ -1,10 +1,11 @@
-// Embedded UI served at GET /. Vanilla HTML + CSS + JS, no build step,
-// no external dependencies. Ships with the Docker image so self-hosters
-// get a working file browser at http://localhost:18791/ with zero infra.
+// Embedded UI served at GET / (and /index.html, /vault/ui). Vanilla HTML + CSS +
+// JS, no build step, no external dependencies. Baked into @vesselofone/vault and
+// the Docker image, so `npx @vesselofone/vault serve …` gives a working file
+// browser at http://localhost:18791/ with zero extra install — the shipped UI.
 //
-// When @vessel/vault-ui-react ships (Issue #3), this stays — the two
-// serve different use cases (this is the zero-dep host-local UI, the
-// React component is for embedding in larger React apps).
+// (The repo also has a React component under packages/vault-ui for embedding the
+// browser in a host React app, but it is private/unpublished — embed by iframing
+// this UI, or build against the wire.)
 
 import { VAULT_VERSION, SCHEMA_VERSION } from './server.js';
 
@@ -745,7 +746,7 @@ const UI_HTML = `<!doctype html>
   // Show the agent's self-owned did:key + an audit trust badge. /vault/identity
   // is public; the badge reflects the server's SELF-REPORTED signature state
   // (a browser can't run node:crypto — zero-trust re-verification is a
-  // server-side consumer's job via @vessel/vault-index/verify).
+  // server-side consumer's job via @vesselofone/vault/verify).
   async function loadIdentity() {
     const el = $('identity');
     if (!el) return;

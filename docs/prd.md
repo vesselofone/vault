@@ -26,7 +26,7 @@ Goal: any user can see the files that shape their agent's behavior, in human ter
 - Two runtime adapters: OpenClaw, Hermes.
 - BM25 full-text search via SQLite FTS5, with type-grouped tree view (`memory | skill | session | canvas | cron | config | other`).
 - Blocklist on path resolution: `.env`, `.env.local`, `.env.production`, `credentials/` cannot be read regardless of caller.
-- Docker image at `ghcr.io/vesselofone/vault:vX.Y.Z`. npm publish of `@vessel/vault-index` and `@vessel/vault-mcp` (rename from current `@vessel/mcp-server`).
+- Docker image at `ghcr.io/vesselofone/vault:vX.Y.Z`. npm publish of a single package, `@vesselofone/vault` (CLI + MCP/HTTP servers + embedded UI + library + `./verify`).
 - Health and version endpoints (`GET /health`, `GET /vault/version`).
 - Structured JSON logs to stdout. Graceful SIGTERM shutdown.
 
@@ -47,10 +47,9 @@ Goal: any user can see the files that shape their agent's behavior, in human ter
 Goal: a self-hoster gets a usable browser UI without standing up their own React app, and a React host can embed the same view with one component.
 
 - **Embedded UI** — a dependency-free HTML/JS file browser served by the same Node process at `GET /`, `/index.html`, and `/vault/ui`. Same-origin, no CORS dance, no build step. Type-grouped tree, full-text search, file viewer, settings panel with a type filter, and live updates as the agent works.
-- **React component** — `@vessel/vault-ui-react`, published separately. Single prop API: `<VaultCard endpoint="…" token="…" pollMs? />`. No Vessel-monorepo dependencies, no hard-coded brand colors (themeable via CSS variables). Ships a lower-level `createVaultClient` for data-only use.
-- The Vessel monorepo's `VaultCard.tsx` is replaced by an import from `@vessel/vault-ui-react` *(Vessel-side task, out of this repo)*.
+- **React component** — `<VaultCard endpoint token pollMs? />` plus a lower-level `createVaultClient`, themeable via CSS variables. **Kept in the repo under `packages/vault-ui` but unpublished (`private: true`) as of v0.3.1** — the shipped UI is the embedded one above. To embed the browser in another app, iframe `/vault/ui` or build against the wire; the React source remains for possible later revival.
 
-> Deferred: the embedded UI and the React component are two implementations today (the embedded one stays vanilla for the zero-dependency Docker case). Collapsing them to "one UI codebase, two hosts" — serving the React bundle at `GET /` — is a future cleanup, not required for V1.1.
+> The embedded UI (the shipped surface) and the unpublished React component are two implementations of the same view. The embedded one stays vanilla for the zero-dependency, one-command Docker/npx case. Reviving and publishing the React component is a future decision, not on the current path.
 
 ## V2 — Editable identity *(shipped; manual verification pending)*
 
@@ -301,6 +300,6 @@ OpenClaw and Hermes ship together with vault, so this is mostly an internal coor
 These do not block V1 but need to be answered before V3:
 
 - ~~**Bundle format**~~: **Decided 2026-05-29** — `.agent` (custom extension on a zip), spec named `agent-schema-v1`. Vault accepts both `.agent` and `.zip` on import. MIME type `application/vnd.vessel.agent+zip` to register post-V3.
-- **npm scope**: keep `@vessel/*` (matches existing publishes) or migrate to `@vesselofone/*` (matches GitHub org). Pick one and stick.
+- ~~**npm scope**~~: **Decided (v0.3.1)** — `@vesselofone/*` (matches the GitHub org), and **one published package**: `@vesselofone/vault` (CLI + servers + embedded UI + library + `./verify`). The React component (`packages/vault-ui`) is kept private/unpublished.
 - **License of contributed adapters**: do third-party adapters need to be MIT to live in this repo, or can they be in their own repos under their own licenses?
 - **Marketplace topic name**: `agent-format` is the leading candidate for the GitHub topic that V4.5 surfaces; confirm before announcing.

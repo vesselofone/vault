@@ -1,5 +1,5 @@
 // Wire types for the vault HTTP REST surface. Kept local (not imported from
-// @vessel/vault-index) so this package has zero runtime dependency on the
+// @vesselofone/vault) so this package has zero runtime dependency on the
 // server — it targets the HTTP contract, not the implementation.
 
 export type FileType =
@@ -70,7 +70,7 @@ export interface AuditEntry {
 /**
  * GET /vault/audit. `signatureValid` is the server's self-report; for a
  * zero-trust signal a consumer should re-verify each `sig` against `signerDid`
- * (or a pinned did) using `verifyAuditSignature` from `@vessel/vault-index/verify`.
+ * (or a pinned did) using `verifyAuditSignature` from `@vesselofone/vault/verify`.
  */
 export interface AuditResponse {
   entries: AuditEntry[];

@@ -38,7 +38,7 @@ export interface WriteResult {
 }
 
 /**
- * The write core. Lives in @vessel/vault-index so both transports (MCP stdio and
+ * The write core. Lives in @vesselofone/vault so both transports (MCP stdio and
  * HTTP REST) invoke the same function — exactly as they share the read indexer.
  * The server files are thin adapters that map errors to status codes.
  *

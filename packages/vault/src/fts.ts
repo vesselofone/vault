@@ -1,5 +1,12 @@
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
+import type Database from 'better-sqlite3';
 import type { VaultEntry } from './types.js';
+
+// better-sqlite3 is an optionalDependency and is loaded lazily (only when an FTS
+// index is actually constructed). This keeps the package importable — including
+// the pure-crypto `@vesselofone/vault/verify` entry — in environments where the
+// native module isn't built (e.g. a crypto-only consumer with no compiler).
+const require = createRequire(import.meta.url);
 
 export interface SearchResult {
   path: string;
@@ -13,7 +20,8 @@ export class VaultFts {
   private db: InstanceType<typeof Database>;
 
   constructor(dbPath: string = ':memory:') {
-    this.db = new Database(dbPath);
+    const DatabaseCtor = require('better-sqlite3') as typeof Database;
+    this.db = new DatabaseCtor(dbPath);
     this.db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(
         path UNINDEXED,

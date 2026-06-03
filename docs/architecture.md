@@ -9,7 +9,7 @@ This document describes how vault is built today and the contracts that make it 
 │                          Host machine                              │
 │                                                                    │
 │  ┌────────────────┐    ┌──────────────────────────────────────┐   │
-│  │ Agent runtime  │    │ vault-mcp (sidecar)                  │   │
+│  │ Agent runtime  │    │ @vesselofone/vault (sidecar)         │   │
 │  │ (OpenClaw,     │    │                                      │   │
 │  │  Hermes, …)    │    │  ┌──────────────────────────────┐    │   │
 │  │                │    │  │ Adapter (per runtime)        │    │   │
@@ -18,28 +18,29 @@ This document describes how vault is built today and the contracts that make it 
 │  │                │    │  └──────────────────────────────┘    │   │
 │  └────────────────┘    │                ▼                     │   │
 │         │              │  ┌──────────────────────────────┐    │   │
-│         │              │  │ vault-index                  │    │   │
+│         │              │  │ indexer + identity           │    │   │
 │         │              │  │   - frontmatter parser       │    │   │
 │         ▼              │  │   - type classifier          │    │   │
 │  ┌──────────────┐      │  │   - SQLite FTS5 (BM25)       │    │   │
-│  │  workspace/  │◀─────┼──┤   - 5-min stale window       │    │   │
+│  │  workspace/  │◀─────┼──┤   - did:key + signed audit   │    │   │
 │  │   (read-only │      │  └──────────────────────────────┘    │   │
 │  │    mount)    │      │                ▼                     │   │
 │  └──────────────┘      │  ┌────────────┐  ┌────────────────┐  │   │
 │                        │  │ MCP server │  │ HTTP server    │  │   │
 │                        │  │ (stdio)    │  │ (:18791)       │  │   │
-│                        │  │ 5 tools    │  │ /vault/* + UI  │  │   │
+│                        │  │ tools      │  │ /vault/* + UI  │  │   │
 │                        │  └────────────┘  └────────────────┘  │   │
 │                        └──────────────────────────────────────┘   │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
-Two npm packages, one binary:
+**One published package, one binary:**
 
-- `@vessel/vault-index` — pure-Node library. Adapters, frontmatter parser, FTS5 wrapper, type classifier. Zero network, zero MCP, zero HTTP. Can be embedded in any host that wants the indexing without the server.
-- `@vessel/vault-mcp` — depends on `@vessel/vault-index`. Adds the MCP stdio server, the HTTP REST server, the CLI (`vault serve …`), and (V1.1) the embedded UI.
+- `@vesselofone/vault` — everything in one package. The pure-Node library (adapters, frontmatter parser, FTS5 wrapper, type classifier, `did:key` identity, signed audit), the MCP stdio server, the HTTP REST server, the CLI (`vault serve …`), **and the embedded browser UI served at `/vault/ui`**. A `./verify` subpath exposes the pure-crypto audit verifier with no native dependency (`better-sqlite3` is optional + lazily loaded). Normally run as a process; embeddable in a Node host.
 
-The Docker image (`ghcr.io/vesselofone/vault`) wraps `@vessel/vault-mcp` on Node 22 LTS Linux with `better-sqlite3` precompiled. Self-hosters who don't want Docker can `npx @vessel/vault-mcp serve …` directly.
+The Docker image (`ghcr.io/vesselofone/vault`) wraps it on Node 22 LTS Linux with `better-sqlite3` precompiled. Self-hosters who don't want Docker can `npx @vesselofone/vault serve …` directly.
+
+> The repo also holds `packages/vault-ui` — a React `<VaultCard/>` + data client — but it is **private/unpublished**. The shipped UI is the embedded one; to embed in your own app, iframe `/vault/ui` or build against the wire.
 
 ## Distribution and consumption model
 
@@ -50,13 +51,13 @@ There are two distinct surfaces, and they are easy to conflate:
 | Surface | What it is | Who uses it | Language |
 |---|---|---|---|
 | **Wire protocols** — MCP (stdio) + HTTP REST (`:18791`) | What you talk *to* | Agents, UIs, dashboards, any client | **Any** |
-| **npm packages** — `@vessel/vault-index`, `@vessel/vault-mcp` | What you *obtain and run* (or, rarely, embed) | Node hosts | Node/TS only |
+| **npm package** — `@vesselofone/vault` (+ `./verify`) | What you *obtain and run* (or, rarely, embed) | Node hosts | Node/TS only |
 
 How each consumer reaches it:
 
-- **Run it as a process** — `docker run … ghcr.io/vesselofone/vault` (HTTP sidecar) or `npx @vessel/vault-mcp serve …`. This is the dominant path. Nothing is installed into the consumer's codebase.
-- **Let an MCP client spawn it** — Claude Desktop, Cursor, or any MCP client launches `npx @vessel/vault-mcp serve` on demand over stdio. No long-lived server, no auth (process-local).
-- **`npm install` the library** — only when a **Node** host wants the indexer embedded in-process without a server (`@vessel/vault-index`). This is the exception, not the rule.
+- **Run it as a process** — `docker run … ghcr.io/vesselofone/vault` (HTTP sidecar) or `npx @vesselofone/vault serve …`. This is the dominant path. Nothing is installed into the consumer's codebase.
+- **Let an MCP client spawn it** — Claude Desktop, Cursor, or any MCP client launches `npx @vesselofone/vault serve` on demand over stdio. No long-lived server, no auth (process-local).
+- **`npm install` the library** — only when a **Node** host wants the indexer embedded in-process without a server (`@vesselofone/vault`). This is the exception, not the rule.
 
 **Other languages (e.g. Python)** install nothing Node-related. They run vault via Docker and call the HTTP REST API like any service:
 
@@ -66,9 +67,9 @@ r = requests.get("http://localhost:18791/vault/tree",
                  headers={"Authorization": f"Bearer {token}"})
 ```
 
-…or, if the client speaks MCP, spawn `npx @vessel/vault-mcp serve` as a subprocess.
+…or, if the client speaks MCP, spawn `npx @vesselofone/vault serve` as a subprocess.
 
-**One asymmetry to know:** the *consumer* surface is polyglot, but **runtime adapters are TypeScript-only**. Consuming vault works from any language; teaching vault about a new runtime's on-disk layout means contributing a `RuntimeAdapter` (see [Adapter contract](#adapter-contract)) to `@vessel/vault-index` in TypeScript.
+**One asymmetry to know:** the *consumer* surface is polyglot, but **runtime adapters are TypeScript-only**. Consuming vault works from any language; teaching vault about a new runtime's on-disk layout means contributing a `RuntimeAdapter` (see [Adapter contract](#adapter-contract)) to `@vesselofone/vault` in TypeScript.
 
 ## Transports
 
@@ -111,7 +112,7 @@ All `/vault/*` routes require `Authorization: Bearer <token>`. `OPTIONS` preflig
 
 ## Adapter contract
 
-The runtime port. A `RuntimeAdapter` is responsible for walking one runtime's workspace layout and emitting a flat list of files. Type classification and frontmatter parsing happen in `vault-index`, not in the adapter — adapters do not need to know what a `skill` is.
+The runtime port. A `RuntimeAdapter` is responsible for walking one runtime's workspace layout and emitting a flat list of files. Type classification and frontmatter parsing happen in the indexer core, not in the adapter — adapters do not need to know what a `skill` is.
 
 ```ts
 export interface RuntimeAdapter {
@@ -153,7 +154,7 @@ This shapes collaboration (V2.5):
 
 ## Schema and classification
 
-After an adapter emits files, `vault-index` runs each one through:
+After an adapter emits files, the indexer runs each one through:
 
 1. **Type classifier** — path patterns map to `FileType` (`memory | skill | session | canvas | cron | config | other`). The classifier is deterministic and runtime-aware (passed the `RuntimeId`).
 2. **Frontmatter parser** — YAML at the top of the file, validated against the type's schema where one exists.
@@ -228,10 +229,10 @@ Logs are structured JSON to stdout. Suggested fields: `ts, level, event, path?, 
 
 | Extension | Interface | Lives where |
 |---|---|---|
-| New runtime adapter | `RuntimeAdapter` | `packages/vault-index/src/adapters/` |
-| New file type *(V3+)* | Extension of `FILE_TYPES` + classifier rule + frontmatter schema | `packages/vault-index/src/types.ts` + `agent-format.md` |
-| New transport | Direct dependency on `@vessel/vault-index` | New package |
-| Custom UI | `@vessel/vault-ui-react` component, or implement against the HTTP REST contract | Anywhere |
+| New runtime adapter | `RuntimeAdapter` | `packages/vault/src/adapters/` |
+| New file type *(V3+)* | Extension of `FILE_TYPES` + classifier rule + frontmatter schema | `packages/vault/src/types.ts` + `agent-format.md` |
+| New transport | Direct dependency on `@vesselofone/vault` | New package |
+| Custom UI | Iframe the embedded `/vault/ui`, or implement against the HTTP REST contract | Anywhere |
 | Cross-runtime translator *(V4+)* | `RuntimeTranslator(from, to)` | `packages/vault-translators/` (new) |
 
 ## Boundary: what lives here vs in a consumer
@@ -243,7 +244,7 @@ This repo is open source: everything in it must be usable by a developer adding 
 By that test, the **consumer/host** side keeps:
 
 - **Deployment & infra** — the host `docker-compose.yml` that *merges* vault's [compose fragment](../docker/docker-compose-fragment.yaml), image build/mirroring (Cloud Build, registries), VM provisioning, and the reverse-proxy / tunnel ingress (`/vault → localhost:18791`).
-- **Studio & console** — the app that *imports* `@vessel/vault-ui-react` and mounts `<VaultCard/>`, plus the `vesselofone.com/vault` multi-agent console and the `/vault/<id>` server-side proxy pages (V5).
+- **Studio & console** — the app that embeds the vault browser (iframing `/vault/ui`, or its own UI against the wire), plus the `vesselofone.com/vault` multi-agent console and the `/vault/<id>` server-side proxy pages (V5).
 - **Hosted storage** (V3.5a) — storage backend, versioning/retention, restore, the backups UI (and any pricing).
 - **Registration & connected vaults** (V5) — the `connected_vaults` mapping (the agent's [self-owned id](agent-format.md#agent-identity) ↔ a console URL) and the register flow. The host *maps to* the self-owned id; it does not issue identity.
 - **Host identity/auth** — accounts and token issuance.

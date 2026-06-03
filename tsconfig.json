@@ -1,8 +1,7 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/vault-index" },
-    { "path": "packages/vault-mcp" },
-    { "path": "packages/vault-ui-react" }
+    { "path": "packages/vault" },
+    { "path": "packages/vault-ui" }
   ]
 }

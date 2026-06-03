@@ -8,14 +8,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
-COPY packages/vault-index/package.json ./packages/vault-index/
-COPY packages/vault-mcp/package.json ./packages/vault-mcp/
+COPY packages/vault/package.json ./packages/vault/
 
 RUN npm ci --ignore-scripts=false
 
-COPY packages/vault-index/dist ./packages/vault-index/dist
-COPY packages/vault-mcp/dist ./packages/vault-mcp/dist
-COPY packages/vault-mcp/bin ./packages/vault-mcp/bin
+COPY packages/vault/dist ./packages/vault/dist
+COPY packages/vault/bin ./packages/vault/bin
 
 # The image serves the HTTP transport + embedded UI on :18791 by default.
 # Everything is driven by env so `docker run -e VAULT_*` needs no command
@@ -29,4 +27,8 @@ ENV VAULT_BIND=0.0.0.0
 
 EXPOSE 18791
 
-CMD ["node", "packages/vault-mcp/bin/vault.js", "serve"]
+# Stable entrypoint: the vault bin. Consumers pass ARGS ONLY — never an internal
+# path — e.g. `docker run … serve --workspace /workspace --http-port 18791`.
+# Default args (CMD) start the HTTP server; override them by appending your own.
+ENTRYPOINT ["node", "packages/vault/bin/vault.js"]
+CMD ["serve"]

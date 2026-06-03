@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end MCP transport verification for vault-mcp P1.
+// End-to-end MCP transport verification for the vault MCP server, P1.
 // Spawns the server, drives the full JSON-RPC handshake, calls all 5 tools,
 // and prints PASS / FAIL for each assertion.
 
@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 const WORKSPACE = path.join(os.homedir(), '.openclaw/workspace');
-const SERVER = path.resolve('packages/vault-mcp/dist/cli.js');
+const SERVER = path.resolve('packages/vault/dist/cli.js');
 const NODE = process.execPath;
 
 // ── MCP framing — SDK v1.29 uses newline-delimited JSON ──────────────────────
@@ -86,7 +86,7 @@ async function main() {
     capabilities: {},
     clientInfo: { name: 'verify-p1', version: '0.0.1' },
   });
-  assert('server name is vault-mcp', init.result?.serverInfo?.name, v => v === 'vault-mcp');
+  assert('server name is vault', init.result?.serverInfo?.name, v => v === 'vault');
   assert('protocol version returned', init.result?.protocolVersion, v => typeof v === 'string' && v.length > 0);
   notify(proc, 'notifications/initialized');
 
