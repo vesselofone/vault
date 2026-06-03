@@ -17,7 +17,7 @@ import {
   type AgentIdentity,
 } from '@vessel/vault-index';
 
-export const VAULT_VERSION = '0.2.0';
+export const VAULT_VERSION = '0.3.0';
 export const SCHEMA_VERSION = 'vault-v1';
 const HTTP_LOG_PREFIX = '[vault]';
 

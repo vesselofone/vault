@@ -84,6 +84,7 @@ npx @vessel/vault-mcp serve --workspace ~/.openclaw/workspace/default --runtime 
 | [docs/prd.md](docs/prd.md) | Capability phases V1–V5, scope, non-goals |
 | [docs/architecture.md](docs/architecture.md) | Components, contracts, security model, extension points |
 | [docs/agent-format.md](docs/agent-format.md) | The `.agent` file format and `agent-schema-v1` spec |
+| [docs/integrating.md](docs/integrating.md) | For consumers/builders: the wire contract, integration tiers, identity + zero-trust audit verification, persistence |
 | [docs/deployment.md](docs/deployment.md) | Three deployment shapes (loopback, LAN, public) and three product patterns (Vessel hosted, self-hosted registered, pure self-hosted) |
 
 ## Status

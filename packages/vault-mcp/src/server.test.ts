@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -44,15 +44,19 @@ async function closeServer(server: http.Server): Promise<void> {
 // to it, so the two compose.
 let fileStateDir: string;
 let prevFileStateDir: string | undefined;
+let errSpy: ReturnType<typeof vi.spyOn>;
 beforeAll(() => {
   fileStateDir = mkdtempSync(path.join(os.tmpdir(), 'vault-test-state-'));
   prevFileStateDir = process.env['VAULT_STATE_DIR'];
   process.env['VAULT_STATE_DIR'] = fileStateDir;
+  // Silence loadOrCreateIdentity's fresh-mint advisory (fires per server here).
+  errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterAll(() => {
   if (prevFileStateDir === undefined) delete process.env['VAULT_STATE_DIR'];
   else process.env['VAULT_STATE_DIR'] = prevFileStateDir;
   rmSync(fileStateDir, { recursive: true, force: true });
+  errSpy.mockRestore();
 });
 
 describe('createHttpServer — auth', () => {

@@ -29,6 +29,16 @@
 # If VAULT_WRITABLE=true but the mount stays `:ro`, writes fail with a clear
 # io_error ("workspace appears read-only; mount it :rw to enable writes").
 #
+# ── State persistence (IMPORTANT) ─────────────────────────────────────────────
+# Vault keeps small per-agent state in VAULT_STATE_DIR (default ~/.vault): the
+# agent's identity key (its did:key), the audit signing key, and the audit log.
+# This fragment mounts a named volume at /data so that state survives container
+# recreate / redeploy. WITHOUT it, the agent re-mints a NEW did:key and a fresh
+# audit chain on every `--force-recreate` or image bump — which breaks any
+# consumer that pinned the did and resets audit continuity. Stateless
+# alternative (k8s/serverless): drop the volume and inject a stable
+# VAULT_IDENTITY_KEY (PKCS8 PEM) + VAULT_AUDIT_KEY from a secret instead.
+#
 # The image's default command already starts the HTTP server on :18791 driven by
 # these env vars — no `command:` override is needed.
 
@@ -42,10 +52,14 @@ services:
       # Read-only by default. For the V2 write surface, change `:ro` → `:rw`
       # AND set VAULT_WRITABLE=true (below).
       - ${OPENCLAW_WORKSPACE_DIR:-/home/node/.openclaw/workspace}:/workspace:ro
+      # Durable vault state (identity key, audit key + log) — keep this to hold a
+      # stable did:key across redeploys.
+      - vault-state:/data
     environment:
       VAULT_WORKSPACE: /workspace
       VAULT_RUNTIME: openclaw
       VAULT_AGENT_ID: ${VESSEL_AGENT_ID:-agent}
+      VAULT_STATE_DIR: /data
       VAULT_HTTP_PORT: "18791"
       VAULT_BIND: 0.0.0.0
       VAULT_AUTH_TOKEN: ${VAULT_AUTH_TOKEN:-${OPENCLAW_GATEWAY_TOKEN}}
@@ -53,3 +67,6 @@ services:
       # Opt in to writes (default false). Also requires the `:rw` mount above.
       # VAULT_WRITABLE: "true"
     mem_limit: 256m
+
+volumes:
+  vault-state:
