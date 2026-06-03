@@ -2,7 +2,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadOrCreateIdentity, base58btcEncode, base58btcDecode } from './identity.js';
+import {
+  loadOrCreateIdentity,
+  base58btcEncode,
+  base58btcDecode,
+  verifyAuditSignature,
+  verifyAuditEntry,
+  verifyAuditTrail,
+} from './identity.js';
 
 // A fixed PKCS8 Ed25519 key and its expected did:key — a known-answer regression
 // guard on the multicodec + base58btc encoding. (Every Ed25519 did:key begins
@@ -110,5 +117,69 @@ describe('loadOrCreateIdentity', () => {
   it('throws a clear error for a malformed VAULT_IDENTITY_KEY', () => {
     process.env['VAULT_IDENTITY_KEY'] = 'deadbeef-not-a-pem';
     expect(() => loadOrCreateIdentity(dir)).toThrow(/PKCS8 PEM/);
+  });
+});
+
+describe('verifyAuditEntry / verifyAuditTrail (consumer zero-trust)', () => {
+  let dir: string;
+  let id: ReturnType<typeof loadOrCreateIdentity>;
+
+  beforeEach(() => {
+    dir = tmpDir();
+    id = loadOrCreateIdentity(dir);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const signed = (seq: number, chainHmac: string) => ({
+    seq,
+    chainHmac,
+    sig: id.sign(Buffer.from(chainHmac)).toString('hex'),
+  });
+
+  it('verifies a correctly signed entry against the did', () => {
+    expect(verifyAuditEntry(id.did, signed(1, 'chainhmac-1'))).toBe(true);
+  });
+
+  it('verifyAuditSignature (the consumer primitive) verifies / rejects correctly', () => {
+    const e = signed(1, 'chainhmac-1');
+    expect(verifyAuditSignature(id.did, e.chainHmac, e.sig)).toBe(true);
+    expect(verifyAuditSignature(id.did, 'chainhmac-2', e.sig)).toBe(false); // wrong message
+    expect(verifyAuditSignature('did:key:zNOTVALID0', e.chainHmac, e.sig)).toBe(false); // bad did
+  });
+
+  it('rejects a tampered chainHmac, an unsigned entry, and a foreign did', () => {
+    const e = signed(1, 'chainhmac-1');
+    expect(verifyAuditEntry(id.did, { ...e, chainHmac: 'chainhmac-X' })).toBe(false);
+    expect(verifyAuditEntry(id.did, { chainHmac: 'chainhmac-1' })).toBe(false); // no sig
+    const dirB = tmpDir();
+    try {
+      const idB = loadOrCreateIdentity(dirB);
+      expect(verifyAuditEntry(idB.did, e)).toBe(false); // signed by id, not idB
+    } finally {
+      fs.rmSync(dirB, { recursive: true, force: true });
+    }
+  });
+
+  it('verifyAuditTrail reports clean for an all-signed, valid trail', () => {
+    const entries = [signed(1, 'h1'), signed(2, 'h2'), signed(3, 'h3')];
+    expect(verifyAuditTrail(id.did, entries)).toEqual({
+      signed: true,
+      signatureValid: true,
+      signatureTamperedAt: null,
+      unsignedAt: null,
+    });
+  });
+
+  it('verifyAuditTrail flags first bad signature and first unsigned entry', () => {
+    const bad = signed(2, 'h2');
+    bad.sig = (bad.sig[0] === 'a' ? 'b' : 'a') + bad.sig.slice(1);
+    const r = verifyAuditTrail(id.did, [signed(1, 'h1'), bad, { seq: 3, chainHmac: 'h3' }]);
+    expect(r).toEqual({ signed: true, signatureValid: false, signatureTamperedAt: 2, unsignedAt: 3 });
+  });
+
+  it('verifyAuditTrail treats an undecodable did as all-invalid', () => {
+    const r = verifyAuditTrail('did:key:zNOTVALID0', [signed(1, 'h1')]);
+    expect(r.signatureValid).toBe(false);
+    expect(r.signatureTamperedAt).toBe(1);
   });
 });

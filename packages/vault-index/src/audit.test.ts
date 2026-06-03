@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AuditLog, loadOrCreateKey } from './audit.js';
-import { loadOrCreateIdentity } from './identity.js';
+import { loadOrCreateIdentity, verifyAuditSignature } from './identity.js';
 
 const KEY = Buffer.from('test-key-not-secret');
 
@@ -134,6 +134,22 @@ describe('AuditLog signed entries', () => {
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
     identity.cleanup();
+  });
+
+  it('a produced signature verifies via the exported verifyAuditSignature (anti-drift)', () => {
+    // The producer (AuditLog.append) and the consumer primitive must agree on
+    // the signed bytes byte-for-byte. This is the contract a consumer relies on.
+    const log = new AuditLog(dir, KEY, identity.id);
+    const entry = log.append({ actor: 'agent', path: 'a', beforeHash: null, afterHash: 'h1' });
+    expect(entry.sig).toBeDefined();
+    expect(verifyAuditSignature(identity.id.did, entry.chainHmac, entry.sig!)).toBe(true);
+    // a different did must not verify
+    const other = makeIdentity();
+    try {
+      expect(verifyAuditSignature(other.id.did, entry.chainHmac, entry.sig!)).toBe(false);
+    } finally {
+      other.cleanup();
+    }
   });
 
   it('signs each entry over its chainHmac; read() reports it verified', () => {

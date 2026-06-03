@@ -16,6 +16,7 @@ let lastAuth: string | null = null;
 let lastWrite: { method: string; url: string; body: unknown } | null = null;
 
 const FILE_BODY = '---\ntype: memory\ndescription: i am the soul\n---\nbody text\n';
+const DID = 'did:key:z6MkfakeCardAbcdEfghJklmNopqRstuv';
 
 interface FetchOpts {
   writable?: boolean;
@@ -23,6 +24,9 @@ interface FetchOpts {
   putBody?: unknown;
   postStatus?: number;
   postBody?: unknown;
+  noIdentity?: boolean;
+  signed?: boolean;
+  signatureValid?: boolean;
 }
 
 function mockFetch(opts: FetchOpts = {}) {
@@ -46,6 +50,17 @@ function mockFetch(opts: FetchOpts = {}) {
     }
     if (url.includes('/vault/search')) {
       return new Response(JSON.stringify([{ path: 'memory/SOUL.md', excerpt: 'soul match' }]), { status: 200 });
+    }
+    if (url.includes('/vault/identity')) {
+      if (opts.noIdentity) return new Response('not found', { status: 404 });
+      return new Response(JSON.stringify({ did: DID, publicKeyMultibase: DID.replace('did:key:', '') }), { status: 200 });
+    }
+    if (url.includes('/vault/audit')) {
+      return new Response(JSON.stringify({
+        entries: [], tampered: false, tamperedAt: null,
+        signed: opts.signed ?? true, signatureValid: opts.signatureValid ?? true,
+        signatureTamperedAt: null, unsignedAt: null, signerDid: DID,
+      }), { status: 200 });
     }
     return new Response('not found', { status: 404 });
   });
@@ -156,6 +171,26 @@ describe('VaultCard', () => {
     fireEvent.click(await screen.findByText('Save'));
     // Reads body.error (matching the server), not the raw "vault … → 403" message.
     await waitFor(() => expect(screen.getByText('not_writable (403)')).toBeTruthy());
+  });
+
+  it('shows the agent did:key and a verified badge in the footer', async () => {
+    vi.stubGlobal('fetch', mockFetch({ signed: true, signatureValid: true }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByTitle(DID)).toBeTruthy());
+    expect(screen.getByText('✓ audit signed & verified')).toBeTruthy();
+  });
+
+  it('shows a signature-invalid badge when the server reports it', async () => {
+    vi.stubGlobal('fetch', mockFetch({ signed: true, signatureValid: false }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('⚠ signature invalid')).toBeTruthy());
+  });
+
+  it('omits the identity footer for an older server with no /vault/identity', async () => {
+    vi.stubGlobal('fetch', mockFetch({ noIdentity: true }));
+    render(<VaultCard endpoint="http://vault.test" token="t" />);
+    await waitFor(() => expect(screen.getByText('SOUL.md')).toBeTruthy());
+    expect(screen.queryByTitle(DID)).toBeNull();
   });
 
   it('readOnly prop hides Edit even when the server is writable', async () => {

@@ -32,6 +32,25 @@ const hits = indexer.search('deployment');   // BM25 results with excerpts
 indexer.dispose();
 ```
 
+### Verifying an audit trail (zero-trust, no indexer)
+
+A consumer that only needs to verify an agent's signed audit log can import the
+pure verification entry point — `node:crypto` only, no SQLite, no file scanning:
+
+```ts
+import { verifyAuditSignature } from '@vessel/vault-index/verify';
+
+// did from GET /vault/identity; entry from GET /vault/audit
+const ok = verifyAuditSignature(did, entry.chainHmac, entry.sig);
+// or verify a whole trail against a pinned did:
+import { verifyAuditTrail } from '@vessel/vault-index/verify';
+const { signatureValid, signatureTamperedAt } = verifyAuditTrail(did, entries);
+```
+
+Contract: `sig = hex(Ed25519_sign(Buffer.from(chainHmac, 'utf8')))`. Re-verifying
+yourself (rather than trusting the server's `signatureValid`) is the zero-trust
+posture — the signed-bytes definition lives in vault so it can't drift.
+
 ### Adding a runtime
 
 Implement `RuntimeAdapter` and emit a flat list of files; classification and parsing happen in this package, not the adapter.

@@ -93,8 +93,10 @@ function encodeDidKey(rawPub: Buffer): { did: string; publicKeyMultibase: string
 }
 
 // Reverse a did:key string back to a verifying public key. Only Ed25519
-// (multicodec 0xed01, multibase base58btc 'z') is supported.
-function publicKeyFromDid(did: string): KeyObject {
+// (multicodec 0xed01, multibase base58btc 'z') is supported. Exported so a
+// consumer (e.g. a console verifying an agent's audit trail) can decode the
+// public key from the did alone — no shared secret, no server trust.
+export function publicKeyFromDid(did: string): KeyObject {
   const mb = did.startsWith(DID_KEY_PREFIX) ? did.slice(DID_KEY_PREFIX.length) : did;
   if (!mb.startsWith('z')) throw new Error(`unsupported did:key multibase: ${did}`);
   const decoded = base58btcDecode(mb.slice(1));
@@ -164,6 +166,83 @@ export function loadOrCreateIdentity(stateDir: string): AgentIdentity {
       }
     },
   };
+}
+
+// ── Consumer-side verification (zero-trust) ─────────────────────────────────
+// These let any consumer independently verify an agent's audit trail using only
+// the public did — NOT trusting the server's self-reported signatureValid. They
+// are pure (node:crypto only); a consumer can import just these without running
+// a vault. The signature covers the entry's chainHmac (see audit.ts).
+
+function verifyWithKey(pub: KeyObject, chainHmac: string, sigHex: string): boolean {
+  try {
+    // Buffer.from(chainHmac) defaults to utf8 — this MUST mirror append() in
+    // audit.ts (sign(Buffer.from(chainHmac))) byte-for-byte or signatures drift.
+    return edVerify(null, Buffer.from(chainHmac), pub, Buffer.from(sigHex, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The low-level primitive. Verify a hex Ed25519 signature over a `chainHmac`
+ * string against a `did:key`. Contract (from audit.ts, kept here so it can't
+ * drift in a consumer): `sig = hex(Ed25519_sign(Buffer.from(chainHmac, 'utf8')))`.
+ * Pure node:crypto — no fs, no SQLite. Importable via `@vessel/vault-index/verify`.
+ */
+export function verifyAuditSignature(did: string, chainHmac: string, sigHex: string): boolean {
+  let pub: KeyObject;
+  try {
+    pub = publicKeyFromDid(did);
+  } catch {
+    return false;
+  }
+  return verifyWithKey(pub, chainHmac, sigHex);
+}
+
+/** Verify one entry's signature against `did`. False if unsigned/invalid. */
+export function verifyAuditEntry(did: string, entry: { chainHmac: string; sig?: string }): boolean {
+  return entry.sig !== undefined && verifyAuditSignature(did, entry.chainHmac, entry.sig);
+}
+
+export interface AuditTrailVerification {
+  signed: boolean; // any entry carried a signature
+  signatureValid: boolean; // every signature present verifies against `did`
+  signatureTamperedAt: number | null; // first seq whose signature does not verify
+  unsignedAt: number | null; // first seq lacking a signature (legacy/unsigned)
+}
+
+/**
+ * Verify a whole audit trail against a PINNED `did` (the zero-trust posture: the
+ * consumer pins the agent's registered did and re-checks every signature itself,
+ * rather than trusting the server's reported fields). An entry signed by a
+ * different key than `did` fails — that's intended.
+ */
+export function verifyAuditTrail(
+  did: string,
+  entries: ReadonlyArray<{ seq: number; chainHmac: string; sig?: string }>,
+): AuditTrailVerification {
+  let pub: KeyObject | null = null;
+  try {
+    pub = publicKeyFromDid(did);
+  } catch {
+    pub = null; // undecodable did → no signature can verify
+  }
+
+  let signed = false;
+  let signatureTamperedAt: number | null = null;
+  let unsignedAt: number | null = null;
+  for (const e of entries) {
+    if (e.sig !== undefined) {
+      signed = true;
+      if (signatureTamperedAt === null && !(pub && verifyWithKey(pub, e.chainHmac, e.sig))) {
+        signatureTamperedAt = e.seq;
+      }
+    } else if (unsignedAt === null) {
+      unsignedAt = e.seq;
+    }
+  }
+  return { signed, signatureValid: signatureTamperedAt === null, signatureTamperedAt, unsignedAt };
 }
 
 function loadOrCreatePrivateKey(stateDir: string): KeyObject {

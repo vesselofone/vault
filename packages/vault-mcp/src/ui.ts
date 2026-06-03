@@ -71,6 +71,9 @@ const UI_HTML = `<!doctype html>
   }
   header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
   header .meta { font-size: 12px; color: var(--fg-dim); }
+  #identity { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #identity .sig-ok { color: var(--ok); font-weight: 600; }
+  #identity .sig-bad { color: var(--err); font-weight: 600; }
   header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-dim); }
   header .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); }
   header .status .dot.ok { background: var(--ok); }
@@ -218,6 +221,7 @@ const UI_HTML = `<!doctype html>
 <header>
   <h1>Vault</h1>
   <span class="meta" id="meta">v__VAULT_VERSION__ · __SCHEMA_VERSION__</span>
+  <span class="meta" id="identity" title="The agent's self-owned did:key"></span>
   <input type="text" id="search" placeholder="Search files...">
   <button id="refresh" title="Re-index workspace">↻ Refresh</button>
   <button id="settings" title="Settings">⚙</button>
@@ -738,11 +742,39 @@ const UI_HTML = `<!doctype html>
     } catch (e) { /* default read-only */ }
   }
 
+  // Show the agent's self-owned did:key + an audit trust badge. /vault/identity
+  // is public; the badge reflects the server's SELF-REPORTED signature state
+  // (a browser can't run node:crypto — zero-trust re-verification is a
+  // server-side consumer's job via @vessel/vault-index/verify).
+  async function loadIdentity() {
+    const el = $('identity');
+    if (!el) return;
+    try {
+      const r = await fetch('/vault/identity');
+      if (!r.ok) return;
+      const id = await r.json();
+      const mb = String(id.did).replace(/^did:key:/, '');
+      const short = mb.length > 16 ? 'did:key:' + mb.slice(0, 9) + '…' + mb.slice(-4) : id.did;
+      let badge = '';
+      try {
+        const ar = await fetch('/vault/audit?limit=1', { headers: authHeaders() });
+        if (ar.ok) {
+          const a = await ar.json();
+          badge = !a.signed ? ' · audit unsigned'
+            : a.signatureValid ? ' · <span class="sig-ok">✓ audit verified</span>'
+            : ' · <span class="sig-bad">⚠ signature invalid</span>';
+        }
+      } catch (e) { /* no token / older server */ }
+      el.innerHTML = '🔑 <span title="' + escapeHtml(id.did) + '">' + escapeHtml(short) + '</span>' + badge;
+    } catch (e) { /* older server without /vault/identity */ }
+  }
+
   (async () => {
     const ok = await checkConnection();
     if (!ok) return;
     if (!token) { promptAuth(); return; }
     await checkWritable();
+    await loadIdentity();
     await loadTree();
     startLivePolling();
   })();

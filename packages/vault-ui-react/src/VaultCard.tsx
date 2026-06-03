@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { createVaultClient, VaultHttpError } from './client.js';
-import type { FileType, SearchHit, VaultEntry } from './types.js';
+import type { FileType, SearchHit, VaultEntry, IdentityResponse } from './types.js';
 
 export interface VaultCardProps {
   /** Origin the vault server is reachable at, e.g. "http://localhost:18791". */
@@ -70,6 +70,12 @@ function isTextMime(mime: string | undefined): boolean {
   return !mime.startsWith('image/') && !mime.startsWith('video/');
 }
 
+// did:key:z6Mk…<last4> for the footer; full value goes in a title tooltip.
+function shortDid(did: string): string {
+  const mb = did.replace(/^did:key:/, '');
+  return mb.length > 16 ? `did:key:${mb.slice(0, 9)}…${mb.slice(-4)}` : did;
+}
+
 export function VaultCard(props: VaultCardProps): ReactElement {
   const { endpoint, token, pollMs, readOnly, className, style } = props;
   const client = useMemo(() => createVaultClient(endpoint, token), [endpoint, token]);
@@ -82,6 +88,8 @@ export function VaultCard(props: VaultCardProps): ReactElement {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [writable, setWritable] = useState(false);
+  const [identity, setIdentity] = useState<IdentityResponse | null>(null);
+  const [trust, setTrust] = useState<{ signed: boolean; signatureValid: boolean } | null>(null);
 
   // Edit state.
   const [editMode, setEditMode] = useState<null | 'structured' | 'raw'>(null);
@@ -131,6 +139,22 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     client.health(ctrl.signal).then((h) => setWritable(!!h.writable)).catch(() => { /* read-only */ });
     return () => ctrl.abort();
   }, [client, readOnly]);
+
+  // Identity + audit-trust probe. /vault/identity is public; /vault/audit needs
+  // the token, so the trust badge only appears when the caller can read the
+  // trail. The badge reflects the server's SELF-REPORTED signature state — a
+  // browser can't run node:crypto, so zero-trust re-verification is a
+  // server-side consumer's job (see `@vessel/vault-index/verify`), not this
+  // component's.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    client.identity(ctrl.signal).then(setIdentity).catch(() => { /* older server */ });
+    client
+      .audit({ limit: 1 }, ctrl.signal)
+      .then((a) => setTrust({ signed: a.signed, signatureValid: a.signatureValid }))
+      .catch(() => { /* no token / older server */ });
+    return () => ctrl.abort();
+  }, [client]);
 
   // Live polling. The open editor keeps its own draft state, so a tree refresh
   // never clobbers an in-progress edit — we only re-fetch the file on demand.
@@ -251,7 +275,8 @@ export function VaultCard(props: VaultCardProps): ReactElement {
     writable && !!selected && !!selectedEntry && isTextMime(selectedEntry.mimeType);
 
   return (
-    <div className={className} style={{ ...styles.root, ...style }}>
+    <div className={className} style={{ ...styles.rootWrap, ...style }}>
+      <div style={styles.root}>
       <div style={styles.sidebar}>
         <input
           style={styles.search}
@@ -391,16 +416,39 @@ export function VaultCard(props: VaultCardProps): ReactElement {
           <div style={styles.placeholder}>Select a file to view it.</div>
         )}
       </div>
+      </div>
+      {identity && (
+        <div style={styles.footer}>
+          <span title={identity.did} style={styles.didText}>🔑 {shortDid(identity.did)}</span>
+          {trust &&
+            (trust.signed ? (
+              <span style={trust.signatureValid ? styles.badgeOk : styles.badgeBad}>
+                {trust.signatureValid ? '✓ audit signed & verified' : '⚠ signature invalid'}
+              </span>
+            ) : (
+              <span style={styles.badgeMuted}>audit: unsigned</span>
+            ))}
+        </div>
+      )}
     </div>
   );
 }
 
 const styles: Record<string, CSSProperties> = {
-  root: {
-    display: 'flex', height: '100%', minHeight: 320, color: vars.fg,
+  rootWrap: {
+    display: 'flex', flexDirection: 'column', height: '100%', minHeight: 320, color: vars.fg,
     background: vars.bg, font: `14px ${vars.font}`,
     border: `1px solid ${vars.border}`, borderRadius: vars.radius, overflow: 'hidden',
   },
+  root: { display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' },
+  footer: {
+    display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px',
+    borderTop: `1px solid ${vars.border}`, background: vars.panel, fontSize: 11, color: vars.muted,
+  },
+  didText: { fontFamily: vars.mono, cursor: 'default' },
+  badgeOk: { color: '#15803d', fontWeight: 600 },
+  badgeBad: { color: vars.danger, fontWeight: 600 },
+  badgeMuted: { color: vars.muted },
   sidebar: { width: 280, flex: '0 0 280px', borderRight: `1px solid ${vars.border}`, display: 'flex', flexDirection: 'column', background: vars.panel },
   search: { margin: 10, padding: '7px 10px', border: `1px solid ${vars.border}`, borderRadius: 6, font: 'inherit', background: vars.bg, color: vars.fg },
   list: { overflowY: 'auto', padding: '0 6px 8px' },

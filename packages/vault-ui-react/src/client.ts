@@ -6,6 +6,8 @@ import type {
   HealthResponse,
   WriteResponse,
   WriteErrorBody,
+  IdentityResponse,
+  AuditResponse,
 } from './types.js';
 
 export class VaultHttpError extends Error {
@@ -26,6 +28,10 @@ export interface VaultClient {
   file(path: string, signal?: AbortSignal): Promise<VaultFileResponse>;
   search(query: string, signal?: AbortSignal): Promise<SearchHit[]>;
   health(signal?: AbortSignal): Promise<HealthResponse>;
+  /** GET /vault/identity — the agent's self-owned did:key (public, no token). */
+  identity(signal?: AbortSignal): Promise<IdentityResponse>;
+  /** GET /vault/audit — the signed, tamper-evident write trail. */
+  audit(opts?: { limit?: number }, signal?: AbortSignal): Promise<AuditResponse>;
   /** PUT full content. Throws VaultHttpError (with body) on 4xx/5xx. */
   writeFile(path: string, content: string, baseHash?: string, reason?: string): Promise<WriteResponse>;
   /** POST frontmatter field merge (server-side, preserves body/nested/unknown). */
@@ -91,6 +97,16 @@ export function createVaultClient(endpoint: string, token?: string): VaultClient
       // /health is public (no auth needed) but sending the header is harmless.
       const res = await get('/health', signal);
       return (await res.json()) as HealthResponse;
+    },
+    async identity(signal) {
+      // /vault/identity is public (the did is public); token is harmless.
+      const res = await get('/vault/identity', signal);
+      return (await res.json()) as IdentityResponse;
+    },
+    async audit(opts, signal) {
+      const q = opts?.limit !== undefined ? `?limit=${opts.limit}` : '';
+      const res = await get('/vault/audit' + q, signal);
+      return (await res.json()) as AuditResponse;
     },
     writeFile(path, content, baseHash, reason) {
       return send('PUT', '/vault/file', {
