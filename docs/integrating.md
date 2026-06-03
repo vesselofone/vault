@@ -4,36 +4,44 @@ This is for anyone building *on top of* vault — Vessel's console, another agen
 platform, a backup tool, a CI linter. If you're an end user or a self-hoster,
 start with [getting-started.md](getting-started.md).
 
-## The contract is the wire protocol
+## One package, and the contract is the wire protocol
+
+There is **one published package, `@vesselofone/vault`** — the CLI, both servers
+(MCP stdio + HTTP REST), the **embedded browser UI** (served at `/vault/ui`), the
+library, and the `./verify` subpath. You don't install a UI package; the UI ships
+*inside* vault and is served by the running process.
 
 A consumer integrates against vault's **HTTP REST + MCP** surface, versioned by
-`SCHEMA_VERSION` (returned from `GET /vault/version`). The npm packages
-(`@vessel/vault-ui-react`, `@vessel/vault-index`) are *conveniences* layered on
-that wire — useful, but not the contract. Targeting the wire keeps you decoupled
-from vault's internals and lets vault be swapped or upgraded under you.
+`SCHEMA_VERSION` (`GET /vault/version`). That wire is the contract — targeting it
+keeps you decoupled and lets vault be upgraded under you.
 
-Coupling is **one-directional**: a consumer depends on vault (npm or HTTP); vault
-never depends on a consumer. Vault *issues* the agent's identity; the host *maps
-to* it (see [identity](#identity--audit) below). Don't invert that.
+Coupling is **one-directional**: a consumer depends on vault; vault never depends
+on a consumer. Vault *issues* the agent's identity; the host *maps to* it (see
+[identity](#identity--audit)). Don't invert that.
 
-## Four integration tiers (simple → powerful)
+> The repo also contains a React component (`<VaultCard/>`) and a JS data client
+> under `packages/vault-ui`, but it is **private/unpublished** — the shipped UI is
+> the embedded one. To embed the browser in your app, **iframe `/vault/ui`** or
+> build your own against the wire.
+
+## Integration tiers (simple → powerful)
 
 | Tier | You use | Good for |
 |---|---|---|
-| **1. Drop-in UI** | `<VaultCard endpoint token />` from `@vessel/vault-ui-react` | A React host that wants the whole browser (Studio's vessel page) |
-| **2. Data client** | `createVaultClient(endpoint, token)` → `.tree()` `.file()` `.identity()` `.audit()` | A custom UI / console rendering its own surface |
-| **3. Raw wire** | `fetch`/`curl` the REST routes | Any language, no JS dependency |
-| **4. Deep verify** | `import { verifyAuditSignature } from '@vessel/vault-index/verify'` | **Zero-trust** re-verification of the audit log, server-side |
+| **1. Built-in UI** | `npx @vesselofone/vault serve …` → open / iframe `/vault/ui` | A host that wants the whole browser with zero UI code |
+| **2. Raw wire** | `fetch`/`curl` the REST routes; or MCP tools | Any language, no dependency — the primary contract |
+| **3. Library (Node)** | `import { VaultIndexer } from '@vesselofone/vault'` | A Node host embedding the indexer in-process |
+| **4. Deep verify** | `import { verifyAuditSignature } from '@vesselofone/vault/verify'` | **Zero-trust** re-verification of the audit log, server-side |
 
-Trust-tier integration needs only `(endpoint, token)`. Zero-trust adds one tiny
-pure package — never the SQLite indexer.
+Tier 4 imports one tiny pure-crypto entry — never the SQLite indexer (it's an
+optional, lazily-loaded dependency).
 
 ```ts
-// Tier 2 — data client
-import { createVaultClient } from '@vessel/vault-ui-react';
-const vault = createVaultClient('https://vault.example.com', token);
-const { did } = await vault.identity();      // public; no token needed
-const trail = await vault.audit({ limit: 100 });
+// Tier 2 — raw wire, any language (shown in JS)
+const base = 'https://vault.example.com';
+const { did } = await fetch(`${base}/vault/identity`).then(r => r.json()); // public
+const trail = await fetch(`${base}/vault/audit?limit=100`,
+  { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
 ```
 
 ## Endpoints a consumer cares about
@@ -66,7 +74,7 @@ The audit log is **signed** by that did. Two ways to consume the trust signal:
   **server-side**, and don't trust the wire's `signatureValid`:
 
   ```ts
-  import { verifyAuditSignature } from '@vessel/vault-index/verify';
+  import { verifyAuditSignature } from '@vesselofone/vault/verify';
   const { did } = await fetch(`${base}/vault/identity`).then(r => r.json());
   const { entries } = await fetch(`${base}/vault/audit`, { headers }).then(r => r.json());
   const allValid = entries.every(e => verifyAuditSignature(did, e.chainHmac, e.sig));

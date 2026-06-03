@@ -31,20 +31,12 @@ jobs:
       - run: npm run build
       - run: npm test
 
-      # Publish in dependency order: vault-index before vault-mcp.
-      # publishConfig.access=public is set in each package.json.
-      - name: Publish @vessel/vault-index
-        run: npm publish -w packages/vault-index
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish @vessel/vault-mcp
-        run: npm publish -w packages/vault-mcp
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish @vessel/vault-ui-react
-        run: npm publish -w packages/vault-ui-react
+      # One published package: the consolidated core+server+CLI+embedded UI.
+      # (packages/vault-ui is private — internal React source, not published.)
+      # publishConfig.access=public is set in package.json. Requires the
+      # NPM_TOKEN secret to be an automation token for the @vesselofone org.
+      - name: Publish @vesselofone/vault
+        run: npm publish -w packages/vault
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

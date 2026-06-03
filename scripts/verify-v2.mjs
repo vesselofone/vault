@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end MCP transport verification for vault-mcp V2 (write path).
+// End-to-end MCP transport verification for the vault MCP server, V2 (write path).
 // Seeds a throwaway workspace, spawns `serve --writable`, drives the JSON-RPC
 // handshake, and exercises write_vault_file + the conditional-write / blocklist
 // / freshness guarantees. Then re-spawns WITHOUT --writable to prove the
@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const SERVER = path.resolve('packages/vault-mcp/dist/cli.js');
+const SERVER = path.resolve('packages/vault/dist/cli.js');
 const NODE = process.execPath;
 
 // ── MCP framing — SDK v1.29 uses newline-delimited JSON ──────────────────────
@@ -119,7 +119,7 @@ async function main() {
 
   console.log('1. Handshake (--writable)');
   const init = await handshake(proc, 'verify-v2');
-  assert('server name is vault-mcp', init.result?.serverInfo?.name, v => v === 'vault-mcp');
+  assert('server name is vault', init.result?.serverInfo?.name, v => v === 'vault');
 
   console.log('\n2. write tools registered');
   const tools = (await call(proc, 'tools/list')).result?.tools ?? [];

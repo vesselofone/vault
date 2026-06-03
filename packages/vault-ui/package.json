@@ -1,8 +1,9 @@
 {
-  "name": "@vessel/vault-ui-react",
-  "version": "0.3.0",
-  "description": "React component for browsing an agent's vault over the HTTP REST API — <VaultCard endpoint token />",
+  "name": "@vesselofone/vault-ui",
+  "version": "0.3.1",
+  "description": "Internal React component for browsing an agent's vault (unpublished — the shipped UI is the embedded one served at /vault/ui by @vesselofone/vault)",
   "license": "MIT",
+  "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -30,8 +31,5 @@
     "happy-dom": "^15.11.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

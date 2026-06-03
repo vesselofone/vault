@@ -2,7 +2,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { VaultIndexer, OpenClawAdapter, HermesAdapter } from '@vessel/vault-index';
+import { VaultIndexer, OpenClawAdapter, HermesAdapter } from './index.js';
 import { startStdioServer, startHttpServer, VAULT_VERSION, SCHEMA_VERSION } from './server.js';
 import { resolveAuthToken } from './auth.js';
 

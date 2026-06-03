@@ -22,7 +22,7 @@ npm run build
 npm test
 ```
 
-The repo is an npm workspace. `@vessel/vault-index` and `@vessel/vault-mcp` live in `packages/`.
+The repo is an npm workspace with two packages: **`@vesselofone/vault`** (`packages/vault/` — the published library + MCP/HTTP servers + CLI + embedded UI + `./verify`) and **`@vesselofone/vault-ui`** (`packages/vault-ui/` — a React component, **private/unpublished**; the shipped UI is the embedded one served at `/vault/ui`).
 
 ### Running vault against a real workspace
 
@@ -31,18 +31,18 @@ The repo is an npm workspace. `@vessel/vault-index` and `@vessel/vault-mcp` live
 npm run build
 
 # Stdio mode (MCP over stdin/stdout — what Claude Desktop / Cursor speak)
-node packages/vault-mcp/dist/cli.js serve --workspace ~/.openclaw/workspace --runtime openclaw
+node packages/vault/dist/cli.js serve --workspace ~/.openclaw/workspace --runtime openclaw
 
 # HTTP mode (if shipped)
 VAULT_AUTH_TOKEN=$(openssl rand -hex 32) \
-  node packages/vault-mcp/dist/cli.js serve --workspace ~/.openclaw/workspace --runtime openclaw --http-port 18791
+  node packages/vault/dist/cli.js serve --workspace ~/.openclaw/workspace --runtime openclaw --http-port 18791
 ```
 
 ## Code style
 
 - TypeScript, strict mode, ESM (`"type": "module"`).
 - No code comments unless the *why* is non-obvious. Identifiers explain the *what*.
-- Match existing patterns in `packages/vault-index/` before reaching for a new abstraction.
+- Match existing patterns in `packages/vault/` before reaching for a new abstraction.
 - No emoji or exclamation marks in code, commits, docs, or PR descriptions.
 
 ## Commits
@@ -70,10 +70,10 @@ Squash on merge to keep history readable, except for substantive multi-step feat
 This is the most common substantive contribution. The shape:
 
 1. File a `New runtime adapter` issue first. Describe the runtime's workspace layout and where each file type maps onto agent-schema-v1.
-2. Implement `RuntimeAdapter` in `packages/vault-index/src/adapters/<runtime>.ts`.
-3. Register the new `RuntimeId` in `packages/vault-index/src/types.ts`.
+2. Implement `RuntimeAdapter` in `packages/vault/src/adapters/<runtime>.ts`.
+3. Register the new `RuntimeId` in `packages/vault/src/types.ts`.
 4. Add classification rules if the runtime uses non-standard paths.
-5. Add a test workspace under `packages/vault-index/test-fixtures/<runtime>/`.
+5. Add a test workspace under `packages/vault/test-fixtures/<runtime>/`.
 6. Update [docs/agent-format.md](docs/agent-format.md) with the mapping table for the new runtime.
 
 Adapters do not validate frontmatter or classify file types — that is the indexer's job. Keep adapters thin.

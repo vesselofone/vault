@@ -21,10 +21,13 @@ vault-vault is a **platform primitive, not an optional preset**. Unlike avatar (
 ### Repo structure
 
 ```
+# NOTE (v0.3.1): the original vault-index + vault-mcp packages were consolidated
+# into one published package, packages/vault (@vesselofone/vault). The tree below
+# is the historical P1 layout; see docs/architecture.md for the current structure.
 /Users/mehulbhardwaj/repos/vessel-vault/
   packages/
-    vault-index/          @vessel/vault-index — scanner, adapters, FTS5, frontmatter parser
-    vault-mcp/            @vessel/vault-mcp — MCP server + CLI
+    vault/                @vesselofone/vault — scanner+adapters+FTS5+frontmatter, MCP+HTTP server, CLI, embedded UI, ./verify
+    vault-ui/             @vesselofone/vault-ui — React component (private/unpublished)
   docker/
     Dockerfile            Node 22 slim image, runs vault serve
     docker-compose-fragment.yaml  sidecar definition — merge into vessel docker-compose.yml

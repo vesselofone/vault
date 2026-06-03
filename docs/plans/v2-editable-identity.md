@@ -14,7 +14,7 @@
 > - `docs/vision.md` → the *editable* pillar; "What vault is / is not".
 > - `docs/architecture.md` → **Security model**, **Auth**, **Storage**, **Vault adapts to runtimes**, **Vault and Vessel: one-directional coupling**, **Bundle-import threat model** (for the body-size/validate-before-act mindset).
 > - `docs/agent-format.md` → frontmatter contract, per-type rules, no-secrets-on-export, the planned `feedback` type.
-> - Code to mirror: `packages/vault-index/src/{index.ts,fts.ts,frontmatter.ts,types.ts,adapters/*}`, `packages/vault-mcp/src/{server.ts,cli.ts,auth.ts,ui.ts}`, `packages/vault-ui-react/src/*`, existing `*.test.ts(x)`, `scripts/verify-p1.mjs`, `docker/Dockerfile`, `.github/workflows/{ci.yml,release.yml}`, `vitest.config.ts`.
+> - Code to mirror: `packages/vault/src/{index.ts,fts.ts,frontmatter.ts,types.ts,adapters/*}`, `packages/vault/src/{server.ts,cli.ts,auth.ts,ui.ts}`, `packages/vault-ui/src/*`, existing `*.test.ts(x)`, `scripts/verify-p1.mjs`, `docker/Dockerfile`, `.github/workflows/{ci.yml,release.yml}`, `vitest.config.ts`.
 > - Decisions already settled this planning session (do not re-litigate): comments are deferred/gated (not in V2); V2 must ship **conditional writes** + **actor-aware audit** so V2.5 drops in with no rework; writes are **opt-in**, read-only stays default; the filesystem is the only cross-runtime interface ("vault adapts to runtimes").
 
 ---
@@ -46,7 +46,7 @@ These are load-bearing. Each milestone below calls out where it enforces them.
 
 Each milestone is independently shippable and independently testable. Recommended order: M1 → M2 → M3 → M4 → M5 → M6. M1–M4 are pure `vault-index` + a thin server seam; M5 wires HTTP; M6 is UI. (M5 can technically interleave with M2–M4, but sequencing it after keeps each HTTP route landing with its full backend behavior.)
 
-A key architectural decision up front: **the write logic lives in `@vessel/vault-index`, not in the server.** Both transports (MCP `server.ts` and HTTP `server.ts`) must invoke the same write function, exactly as they share the read indexer today ("Both transports invoke the same indexer functions. There is no second source of truth." — `architecture.md`). So the core is a new `VaultWriter` class (or methods on `VaultIndexer`) in `vault-index`; the server files are thin adapters.
+A key architectural decision up front: **the write logic lives in `@vesselofone/vault`, not in the server.** Both transports (MCP `server.ts` and HTTP `server.ts`) must invoke the same write function, exactly as they share the read indexer today ("Both transports invoke the same indexer functions. There is no second source of truth." — `architecture.md`). So the core is a new `VaultWriter` class (or methods on `VaultIndexer`) in `vault-index`; the server files are thin adapters.
 
 ---
 
@@ -56,46 +56,46 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to add:**
 
-- `packages/vault-index/src/writer.ts` — new. The write core.
+- `packages/vault/src/writer.ts` — new. The write core.
   - `export class VaultWriter` constructed with `(indexer: VaultIndexer, adapter: RuntimeAdapter, opts: WriterOptions)`.
   - `WriterOptions { writable: boolean; immutablePaths?: readonly string[]; auditDir?: string; hmacKey?: Buffer }` (audit/hmac fields unused until M4).
   - `async write(relPath: string, content: string, ctx: WriteContext): Promise<WriteResult>`
   - `WriteContext { actor: 'human' | 'agent'; reason?: string; baseHash?: string }` (baseHash used in M2).
   - `WriteResult { path: string; afterHash: string; bytesWritten: number }`.
   - Throws typed errors (see error model below).
-- `packages/vault-index/src/errors.ts` — new. A small structured-error hierarchy so both transports map them to status codes / `isError` consistently:
+- `packages/vault/src/errors.ts` — new. A small structured-error hierarchy so both transports map them to status codes / `isError` consistently:
   - `class VaultWriteError extends Error { code: WriteErrorCode; httpStatus: number; details?: unknown }`
   - `type WriteErrorCode = 'not_writable' | 'blocked' | 'path_traversal' | 'precondition_failed' | 'validation_failed' | 'not_found' | 'io_error'`.
   - HTTP status map: `not_writable→403`, `blocked→403`, `path_traversal→400`, `precondition_failed→409`, `validation_failed→422`, `not_found→404`, `io_error→500`.
-- `packages/vault-index/src/paths.ts` — new (extract + extend). A shared, tested path-resolution + blocklist module used by BOTH read and write so the two transports and the read path converge on one implementation.
+- `packages/vault/src/paths.ts` — new (extract + extend). A shared, tested path-resolution + blocklist module used by BOTH read and write so the two transports and the read path converge on one implementation.
   - `resolveWorkspacePath(workspaceRoot, relPath): string` — joins, `path.resolve`, and asserts the result stays within `workspaceRoot` (string-prefix check against `workspaceRoot + path.sep`); throws `VaultWriteError('path_traversal')` on escape. This fixes the current weakness where `server.ts` relies on `idx.entries.find` (a non-existent traversal target just 404s today — fine for read, insufficient for write, which must reject *before* touching disk).
   - `isReadBlocked(relPath): boolean` — the existing read blocklist (`.env*`, `credentials/`), moved here verbatim from `server.ts`'s `isBlocked`.
   - `isWriteBlocked(relPath, immutablePaths): boolean` — read blocklist PLUS `.openclaw/`, `.hermes/`, plus any adapter-declared immutable prefixes.
 
 **Files to modify:**
 
-- `packages/vault-index/src/types.ts` — extend `RuntimeAdapter` with an optional declaration of immutable paths:
+- `packages/vault/src/types.ts` — extend `RuntimeAdapter` with an optional declaration of immutable paths:
   - `readonly immutablePaths?: readonly string[];` (e.g. OpenClaw declares `['.openclaw', 'tasks/runs']`-style prefixes; Hermes declares `['.hermes']`). This is how "anywhere the adapter declares immutable" (PRD) is realized without core changes per runtime — it's a per-adapter constant. Document the contract near the interface and in `agent-format.md`/`architecture.md`'s Adapter contract section.
-- `packages/vault-index/src/adapters/openclaw.ts`, `adapters/hermes.ts` — add the `immutablePaths` constant to each. (OpenClaw: `.openclaw`, session/run dirs; Hermes: `.hermes`, the synthetic `db/memories.jsonl` is non-writable because its `absPath` is `__sqlite__:` — guard that explicitly.)
-- `packages/vault-index/src/index.ts` — export `VaultWriter`, `VaultWriteError`, the `paths.ts` helpers, and `WriteContext`/`WriteResult` types. Add a method to `VaultIndexer` to invalidate the cache after a write: `markStale(): void { this.indexedAt = 0; }` (cheapest correct option — next `getIndex()` rebuilds). Alternatively `write()` calls `indexer.rebuild()` directly; prefer `markStale()` so a burst of writes does not trigger N full rebuilds, with the next read paying for one. **Decision: invalidate, don't eager-rebuild** (see Open Decisions).
+- `packages/vault/src/adapters/openclaw.ts`, `adapters/hermes.ts` — add the `immutablePaths` constant to each. (OpenClaw: `.openclaw`, session/run dirs; Hermes: `.hermes`, the synthetic `db/memories.jsonl` is non-writable because its `absPath` is `__sqlite__:` — guard that explicitly.)
+- `packages/vault/src/index.ts` — export `VaultWriter`, `VaultWriteError`, the `paths.ts` helpers, and `WriteContext`/`WriteResult` types. Add a method to `VaultIndexer` to invalidate the cache after a write: `markStale(): void { this.indexedAt = 0; }` (cheapest correct option — next `getIndex()` rebuilds). Alternatively `write()` calls `indexer.rebuild()` directly; prefer `markStale()` so a burst of writes does not trigger N full rebuilds, with the next read paying for one. **Decision: invalidate, don't eager-rebuild** (see Open Decisions).
 
 **Writable opt-in design:**
 
 - New flag `--writable` and env `VAULT_WRITABLE` (truthy: `1`/`true`). Default **false**.
-- Plumbed in `packages/vault-mcp/src/cli.ts`: `const writable = flags['writable'] === 'true' || process.env['VAULT_WRITABLE'] === 'true' || process.env['VAULT_WRITABLE'] === '1';` Pass into both `VaultServerConfig` (for stdio) and `HttpServerOptions` (for HTTP).
+- Plumbed in `packages/vault/src/cli.ts`: `const writable = flags['writable'] === 'true' || process.env['VAULT_WRITABLE'] === 'true' || process.env['VAULT_WRITABLE'] === '1';` Pass into both `VaultServerConfig` (for stdio) and `HttpServerOptions` (for HTTP).
 - Docker interaction: the image keeps the `:ro` mount default. Enabling writes is a **two-part deliberate act** — the operator must (a) mount the workspace read-write (`:rw` in compose) *and* (b) set `VAULT_WRITABLE=true`. If `VAULT_WRITABLE=true` but the mount is `:ro`, the actual write `fs.writeFileSync` fails with `EACCES` → mapped to `io_error` with a clear message ("workspace appears read-only; mount it :rw to enable writes"). Document this in `docker/docker-compose-fragment.yaml` (a commented opt-in block) and `docs/deployment.md`.
 - When `writable` is false, every write entrypoint returns `not_writable` (403 / MCP `isError`) **before** resolving the path — fail fast, leak nothing.
 
 **Server seam (minimal in M1; routes come in M5):**
 
-- `packages/vault-mcp/src/server.ts` — add `writable` and (later) audit/hmac fields to `VaultServerConfig` and `HttpServerOptions`. Construct a `VaultWriter` alongside the `VaultIndexer` in both `createVaultServer` and `createHttpServer`. Replace the local `BLOCKED_PATHS`/`isBlocked` with imports from `@vessel/vault-index`'s `paths.ts` (single source of truth — invariant #2/#4). The MCP `write_vault_file` tool and HTTP `PUT /vault/file` are registered in M2/M5 respectively, but the wiring scaffolding lands here.
+- `packages/vault/src/server.ts` — add `writable` and (later) audit/hmac fields to `VaultServerConfig` and `HttpServerOptions`. Construct a `VaultWriter` alongside the `VaultIndexer` in both `createVaultServer` and `createHttpServer`. Replace the local `BLOCKED_PATHS`/`isBlocked` with imports from `@vesselofone/vault`'s `paths.ts` (single source of truth — invariant #2/#4). The MCP `write_vault_file` tool and HTTP `PUT /vault/file` are registered in M2/M5 respectively, but the wiring scaffolding lands here.
 
 **Tests (M1):**
 
-- `packages/vault-index/src/paths.test.ts` (new) — unit:
+- `packages/vault/src/paths.test.ts` (new) — unit:
   - `resolveWorkspacePath` rejects `../`, absolute paths, `..%2f`-decoded, symlink-style escapes; accepts normal nested paths.
   - `isWriteBlocked` blocks `.env`, `.env.local`, `credentials/x`, `.openclaw/y`, `.hermes/z`, adapter `immutablePaths`; allows `memory/SOUL.md`, `skills/x/SKILL.md`.
-- `packages/vault-index/src/writer.test.ts` (new) — unit, mirrors `index.test.ts` tmpdir style:
+- `packages/vault/src/writer.test.ts` (new) — unit, mirrors `index.test.ts` tmpdir style:
   - write to a tmp workspace actually changes the file on disk; `afterHash` matches recomputed sha256.
   - `writable: false` → throws `VaultWriteError('not_writable')`, file unchanged.
   - blocked path → `VaultWriteError('blocked')`, no file created.
@@ -116,13 +116,13 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to add:**
 
-- `packages/vault-index/src/hash.ts` (new) — `export function hashContent(buf: Buffer | string): string` returning `"sha256:<hex>"`, and `export function hashesEqual(a, b)`.
+- `packages/vault/src/hash.ts` (new) — `export function hashContent(buf: Buffer | string): string` returning `"sha256:<hex>"`, and `export function hashesEqual(a, b)`.
 
 **Files to modify:**
 
-- `packages/vault-index/src/writer.ts` — in `write()`, after resolve+blocklist+writable checks: if `ctx.baseHash` provided, read current file (if any), compute current hash, compare; mismatch (or file-missing-but-baseHash-present) → `VaultWriteError('precondition_failed', { currentHash })`. Then write, return `afterHash`.
-- `packages/vault-index/src/index.ts` — `readText`/file responses: expose a `readWithHash(relPath): { content: string; hash: string } | null` helper (so the server can attach the hash without re-reading). Optionally add `hash` to `VaultEntry` at index time — **decision: compute hash lazily on file read, not on every index entry** (hashing every file on every rebuild is wasteful; the read path already reads the file). Keep `VaultEntry` lean.
-- `packages/vault-mcp/src/server.ts`:
+- `packages/vault/src/writer.ts` — in `write()`, after resolve+blocklist+writable checks: if `ctx.baseHash` provided, read current file (if any), compute current hash, compare; mismatch (or file-missing-but-baseHash-present) → `VaultWriteError('precondition_failed', { currentHash })`. Then write, return `afterHash`.
+- `packages/vault/src/index.ts` — `readText`/file responses: expose a `readWithHash(relPath): { content: string; hash: string } | null` helper (so the server can attach the hash without re-reading). Optionally add `hash` to `VaultEntry` at index time — **decision: compute hash lazily on file read, not on every index entry** (hashing every file on every rebuild is wasteful; the read path already reads the file). Keep `VaultEntry` lean.
+- `packages/vault/src/server.ts`:
   - Add `hash` to the read responses: MCP `read_vault_file` (text branch) and HTTP `GET /vault/file` JSON now include `hash: "sha256:..."`. This is additive and backward-compatible.
   - Register the MCP **`write_vault_file(path, content, baseHash?, reason?)`** tool. Zod schema: `{ path: z.string(), content: z.string(), baseHash: z.string().optional(), reason: z.string().optional() }`. Actor for MCP stdio = **`agent`** (see M4 actor rule). On `VaultWriteError`, return `{ content: [{ type: 'text', text: JSON.stringify({ error: code, ...details }) }], isError: true }`.
 
@@ -143,21 +143,21 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to add:**
 
-- `packages/vault-index/src/schemas.ts` (new) — per-type zod schemas derived from `agent-format.md` "Per-type contracts":
+- `packages/vault/src/schemas.ts` (new) — per-type zod schemas derived from `agent-format.md` "Per-type contracts":
   - base: `{ type: z.enum(FILE_TYPES), description: z.string().min(1) }` + passthrough.
   - `memory`: type+description required.
   - `skill`: type+description+`name` required; `metadata.<runtimeId>.requires` (object) + `metadata.<runtimeId>.install` (array) required. Note the current `parseFrontmatter` is line-based and does NOT parse nested `metadata.openclaw.install`; M3 must upgrade frontmatter parsing to real YAML (js-yaml is already a dependency of vault-index but unused) to validate nested fields. **Decision: swap `frontmatter.ts` internals to `js-yaml` for parsing AND serializing** (keeps nested structures, arrays, round-trips unknown fields), preserving the existing exported function signatures so nothing downstream breaks. Add tests proving round-trip of nested/unknown fields.
   - `cron`: type+description+`schedule` (string) required.
   - `canvas`, `config`, `session`, `other`: lenient (config/session/other carry no frontmatter requirement; `agent-format.md`).
   - `export function validateFrontmatter(type, fm): { ok: true } | { ok: false; field: string; message: string }` — returns the **first offending field path** (e.g. `metadata.openclaw.install`) by walking zod's `error.issues[0].path`.
-- `packages/vault-index/src/validate.ts` (new) — `export function validateVaultFile(relPath, content): ValidationReport`. Infers type, parses frontmatter, runs `validateFrontmatter`, also flags classifier/`type`-field mismatch. `ValidationReport { valid: boolean; type: FileType; issues: Array<{ field: string; message: string }> }`.
+- `packages/vault/src/validate.ts` (new) — `export function validateVaultFile(relPath, content): ValidationReport`. Infers type, parses frontmatter, runs `validateFrontmatter`, also flags classifier/`type`-field mismatch. `ValidationReport { valid: boolean; type: FileType; issues: Array<{ field: string; message: string }> }`.
 
 **Files to modify:**
 
-- `packages/vault-index/src/frontmatter.ts` — re-implement `parseFrontmatter`/`serializeFrontmatter`/`mergeFrontmatter` on `js-yaml` (load/dump the block between `---` fences); keep signatures. Guard: only treat YAML map results as frontmatter; preserve body verbatim.
-- `packages/vault-index/src/writer.ts` — before persisting, call `validateVaultFile`; if invalid and the type is one with a contract, throw `VaultWriteError('validation_failed', { issues })`. **Validation applies to markdown/identity types**; `config`/`other`/`session` (byte round-trip) are not blocked.
-- `packages/vault-mcp/src/server.ts` — register MCP **`validate_vault_file(path)`** tool and (M5) `POST` validation surfacing. `validate_vault_file` validates the file *currently on disk* (read-only, no writable opt-in needed — it's a read operation).
-- `packages/vault-index/src/index.ts` — export `validateVaultFile`, `validateFrontmatter`, schemas.
+- `packages/vault/src/frontmatter.ts` — re-implement `parseFrontmatter`/`serializeFrontmatter`/`mergeFrontmatter` on `js-yaml` (load/dump the block between `---` fences); keep signatures. Guard: only treat YAML map results as frontmatter; preserve body verbatim.
+- `packages/vault/src/writer.ts` — before persisting, call `validateVaultFile`; if invalid and the type is one with a contract, throw `VaultWriteError('validation_failed', { issues })`. **Validation applies to markdown/identity types**; `config`/`other`/`session` (byte round-trip) are not blocked.
+- `packages/vault/src/server.ts` — register MCP **`validate_vault_file(path)`** tool and (M5) `POST` validation surfacing. `validate_vault_file` validates the file *currently on disk* (read-only, no writable opt-in needed — it's a read operation).
+- `packages/vault/src/index.ts` — export `validateVaultFile`, `validateFrontmatter`, schemas.
 
 **Tests (M3):**
 
@@ -185,7 +185,7 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to add:**
 
-- `packages/vault-index/src/audit.ts` (new):
+- `packages/vault/src/audit.ts` (new):
   - `class AuditLog` constructed with `(auditDir, hmacKey)`.
   - `append(entry): AuditEntry` — reads last line for `prevChainHmac`, computes `chainHmac`, appends one JSON line (JSONL, append-only with `fs.appendFileSync`). `seq` is monotonic (last seq + 1).
   - `read(opts?): { entries: AuditEntry[]; tamperedAt: number | null }` — parses, recomputes the chain, returns entries plus the seq where the chain first breaks (or `null` if intact). Detection-on-read (invariant #7).
@@ -193,9 +193,9 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to modify:**
 
-- `packages/vault-index/src/writer.ts` — after a successful write, compute `beforeHash` (pre-write content hash, or genesis for new file) and `afterHash`, and `audit.append(...)`. Audit append failure must NOT corrupt the (already-written) file — log loudly, but the write succeeded; or **decision: append audit BEFORE the byte write is acknowledged but AFTER it lands**, accepting that a crash between write and audit is a rare, logged inconsistency. (See Open Decisions for the alternative ordering.)
-- `packages/vault-mcp/src/server.ts` — construct `AuditLog` with `stateDirForAgent(agentId)` (reuse `auth.ts`'s `stateDirForAgent`) and the loaded key; pass into `VaultWriter`. Add **`GET /vault/audit`** route (M5) returning `{ entries, tampered: boolean, tamperedAt }`. No MCP audit tool required by PRD (HTTP-only `GET /vault/audit`), but optionally add a `read_vault_audit` MCP tool for symmetry — **out of scope unless cheap**.
-- `packages/vault-mcp/src/auth.ts` — `stateDirForAgent` is already exported; reuse it. Optionally add `loadOrCreateAuditKey` here next to `resolveAuthToken` for locality, or keep it in `audit.ts`. **Decision: keep key logic in `audit.ts`** so `vault-index` stays self-contained (it must not depend on `vault-mcp`).
+- `packages/vault/src/writer.ts` — after a successful write, compute `beforeHash` (pre-write content hash, or genesis for new file) and `afterHash`, and `audit.append(...)`. Audit append failure must NOT corrupt the (already-written) file — log loudly, but the write succeeded; or **decision: append audit BEFORE the byte write is acknowledged but AFTER it lands**, accepting that a crash between write and audit is a rare, logged inconsistency. (See Open Decisions for the alternative ordering.)
+- `packages/vault/src/server.ts` — construct `AuditLog` with `stateDirForAgent(agentId)` (reuse `auth.ts`'s `stateDirForAgent`) and the loaded key; pass into `VaultWriter`. Add **`GET /vault/audit`** route (M5) returning `{ entries, tampered: boolean, tamperedAt }`. No MCP audit tool required by PRD (HTTP-only `GET /vault/audit`), but optionally add a `read_vault_audit` MCP tool for symmetry — **out of scope unless cheap**.
+- `packages/vault/src/auth.ts` — `stateDirForAgent` is already exported; reuse it. Optionally add `loadOrCreateAuditKey` here next to `resolveAuthToken` for locality, or keep it in `audit.ts`. **Decision: keep key logic in `audit.ts`** so `vault-index` stays self-contained (it must not depend on `vault-mcp`).
 
 **Tests (M4):**
 
@@ -210,7 +210,7 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to modify:**
 
-- `packages/vault-mcp/src/server.ts`:
+- `packages/vault/src/server.ts`:
   - **CORS:** extend `Access-Control-Allow-Methods` to include `PUT` (currently `GET, POST, OPTIONS`). Preflight already handled generically.
   - Add a JSON body reader helper (stream `req` → parse JSON, cap body size, e.g. 5 MB, to avoid memory abuse — mirrors the import threat model's "cap before reading" spirit even though this isn't a bundle).
   - **`PUT /vault/file`** — auth required (existing bearer check applies; it runs before route dispatch). Body `{ path, content, baseHash? , reason? }`. Calls `writer.write(path, content, { actor: 'human', baseHash, reason })`. Maps `VaultWriteError.httpStatus` → response with `{ error: code, ...details }`. On success: `200 { path, hash: afterHash }`. Returns `403 not_writable` when the server is not writable.
@@ -219,7 +219,7 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
   - Add `hash` to `GET /vault/file` response (done in M2 if not already).
 - MCP tool `add_frontmatter(path, fields, baseHash?)` registered (was deferred): same merge-then-write path, `actor:'agent'`.
 
-**Tests (M5):** extend `packages/vault-mcp/src/server.test.ts` (mirrors its existing describe-block structure), constructing the server with `writable: true` (and a separate block with `writable: false`):
+**Tests (M5):** extend `packages/vault/src/server.test.ts` (mirrors its existing describe-block structure), constructing the server with `writable: true` (and a separate block with `writable: false`):
 
 - `PUT /vault/file` with valid token + writable → 200, file on disk changed, response carries `hash`.
 - `PUT` when `writable: false` → 403 `not_writable`, file unchanged.
@@ -253,15 +253,15 @@ A key architectural decision up front: **the write logic lives in `@vessel/vault
 
 **Files to modify:**
 
-- `packages/vault-mcp/src/ui.ts` — the embedded vanilla UI. Add: an Edit button in the viewer (gated on `writable` from `/health`); an editor mode rendering type-specific forms for `memory` and `skill` (fall back to a raw-textarea editor for other writable types); the save flow (`PUT /vault/file` with `baseHash`); 409 and 422 handling; suspend-poll-while-editing. Keep it dependency-free vanilla JS, matching the existing style. Add new CSS for form controls reusing the existing CSS variables.
-- `packages/vault-ui-react/src/client.ts` — add `writeFile(path, content, baseHash?)`, `putFrontmatter(path, fields, baseHash?)`, and surface `hash` from `file()`. Extend `VaultHttpError` consumers to read the JSON error body (`code`, `issues`). Add `health()` returning `{ writable }`.
-- `packages/vault-ui-react/src/types.ts` — add `hash?` to `VaultFileResponse`; add write request/response and error-body types (`WriteError { code; issues? }`).
-- `packages/vault-ui-react/src/VaultCard.tsx` — add edit mode, the two structured editors, conflict/validation handling, and the writable gate. Keep the single-prop API; editing is enabled automatically when the server reports `writable` (no new required prop). Optionally add `readOnly?: boolean` prop to let a host force-disable editing.
-- `packages/vault-ui-react/src/index.ts` — export any new public types.
+- `packages/vault/src/ui.ts` — the embedded vanilla UI. Add: an Edit button in the viewer (gated on `writable` from `/health`); an editor mode rendering type-specific forms for `memory` and `skill` (fall back to a raw-textarea editor for other writable types); the save flow (`PUT /vault/file` with `baseHash`); 409 and 422 handling; suspend-poll-while-editing. Keep it dependency-free vanilla JS, matching the existing style. Add new CSS for form controls reusing the existing CSS variables.
+- `packages/vault-ui/src/client.ts` — add `writeFile(path, content, baseHash?)`, `putFrontmatter(path, fields, baseHash?)`, and surface `hash` from `file()`. Extend `VaultHttpError` consumers to read the JSON error body (`code`, `issues`). Add `health()` returning `{ writable }`.
+- `packages/vault-ui/src/types.ts` — add `hash?` to `VaultFileResponse`; add write request/response and error-body types (`WriteError { code; issues? }`).
+- `packages/vault-ui/src/VaultCard.tsx` — add edit mode, the two structured editors, conflict/validation handling, and the writable gate. Keep the single-prop API; editing is enabled automatically when the server reports `writable` (no new required prop). Optionally add `readOnly?: boolean` prop to let a host force-disable editing.
+- `packages/vault-ui/src/index.ts` — export any new public types.
 
 **Tests (M6):**
 
-- `packages/vault-ui-react/src/VaultCard.test.tsx` extend (happy-dom + Testing Library, matching the existing mockFetch pattern): Edit button appears when `/health` reports `writable:true` and is hidden when false; entering edit mode, editing a memory field, Save issues a `PUT` with the right `baseHash`; a mocked 409 shows the conflict message; a mocked 422 shows the field error.
+- `packages/vault-ui/src/VaultCard.test.tsx` extend (happy-dom + Testing Library, matching the existing mockFetch pattern): Edit button appears when `/health` reports `writable:true` and is hidden when false; entering edit mode, editing a memory field, Save issues a `PUT` with the right `baseHash`; a mocked 409 shows the conflict message; a mocked 422 shows the field error.
 - Embedded UI contract tests in `server.test.ts` (string-body assertions, matching the existing "embedded UI includes the settings panel" tests): assert `ui.ts` output contains the editor markup hooks (e.g. `id="edit"`, the `PUT` call, `baseHash`, the 409/422 handling strings).
 - **Playwright e2e** (per the `playwright-skill` usage pattern): start the server with `--writable` against a tmp workspace, load `/` with a token fragment, open SOUL.md, edit a field, Save, assert the file changed (poll reflects it) and a second concurrent edit triggers the conflict path. Script lives under `scripts/` or a `tests/e2e/` dir; not part of `vitest run` (it's a manual/CI-optional gate, like `verify-p1.mjs`).
 
@@ -326,8 +326,8 @@ Maps to PRD "V2 — Editable identity" scope:
 
 ## Critical files for implementation
 
-- `packages/vault-index/src/index.ts` — exports + `VaultIndexer.markStale`; home of the new `writer`/`paths`/`hash`/`validate`/`audit`/`schemas` modules.
-- `packages/vault-mcp/src/server.ts` — both transports' seam: new MCP write tools + HTTP `PUT`/`POST frontmatter`/`GET audit`, CORS `PUT`, actor mapping, hash on reads.
-- `packages/vault-index/src/frontmatter.ts` — YAML-backed parse/serialize/merge required for nested-field validation and round-trip.
-- `packages/vault-mcp/src/cli.ts` — writable opt-in plumbing (`--writable`/`VAULT_WRITABLE`) into both transports.
-- `packages/vault-mcp/src/ui.ts` and `packages/vault-ui-react/src/VaultCard.tsx` — the two structured-editor surfaces.
+- `packages/vault/src/index.ts` — exports + `VaultIndexer.markStale`; home of the new `writer`/`paths`/`hash`/`validate`/`audit`/`schemas` modules.
+- `packages/vault/src/server.ts` — both transports' seam: new MCP write tools + HTTP `PUT`/`POST frontmatter`/`GET audit`, CORS `PUT`, actor mapping, hash on reads.
+- `packages/vault/src/frontmatter.ts` — YAML-backed parse/serialize/merge required for nested-field validation and round-trip.
+- `packages/vault/src/cli.ts` — writable opt-in plumbing (`--writable`/`VAULT_WRITABLE`) into both transports.
+- `packages/vault/src/ui.ts` and `packages/vault-ui/src/VaultCard.tsx` — the two structured-editor surfaces.

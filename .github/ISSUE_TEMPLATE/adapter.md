@@ -36,7 +36,7 @@ Anything non-obvious — SQLite-backed memory, encrypted files at rest, multi-pr
 
 ## Implementation plan
 
-- [ ] Implement `RuntimeAdapter` interface from `@vessel/vault-index`
+- [ ] Implement `RuntimeAdapter` interface from `@vesselofone/vault`
 - [ ] Add classification rules for runtime-specific path patterns
 - [ ] Cover frontmatter mapping per file type
 - [ ] Test against a real workspace
