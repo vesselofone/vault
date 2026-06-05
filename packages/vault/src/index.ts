@@ -59,7 +59,7 @@ const MIME: Record<string, string> = {
 // Patterns use (^|/) prefix so they match at the workspace root OR inside a
 // subdirectory like `workspace/` that OpenClaw nests identity under in some
 // versions. Tested in classifier.test.ts. When changing, update
-// docs/schema-v1.md too.
+// docs/agent-format.md too.
 const PATH_TYPE_MAP: Array<[RegExp, FileType]> = [
   // Skill bundles
   [/(^|\/)skills?\//i, 'skill'],

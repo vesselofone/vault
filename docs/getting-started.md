@@ -2,7 +2,7 @@
 
 Vault serves three audiences, and each one reaches it differently. Find yourself below and follow the journey end to end.
 
-Every step here is grounded in what ships **today (V1 — read-only observability + the embedded UI)**. Anything not yet built is labelled **Coming** with the phase that delivers it, so you always know the difference between the product and the roadmap. For the phase definitions, see [prd.md](prd.md).
+Every step here is grounded in what ships **today (v0.3.1 — observability, the embedded UI, opt-in editing, and signed audit)**. Anything not yet built is labelled **Coming** with the phase that delivers it, so you always know the difference between the product and the roadmap. For the phase definitions, see [prd.md](prd.md).
 
 | You are… | Your journey | How you reach vault |
 |---|---|---|
@@ -38,7 +38,7 @@ Full detail — the two surfaces, the polyglot story, and why runtime adapters a
 
 **How you get there:** you never install vault. You only ever meet it through a **Vessel-hosted vessel** ([Pattern A](deployment.md#pattern-a--vessel-hosted)). Vessel runs the vault sidecar, the tunnel, the TLS, and the auth token for you.
 
-### Today (V1)
+### Today (v0.3.1)
 
 1. Log in at [vesselofone.com](https://vesselofone.com) and open your vessel.
 2. Open the vault view from Studio (or go straight to `vesselofone.com/vault/<your-vessel>`). Studio hands your browser an authenticated one-click link — you never see or paste a token.
@@ -46,11 +46,10 @@ Full detail — the two surfaces, the polyglot story, and why runtime adapters a
 4. Use the type filter in the settings panel to focus (e.g. hide `session` noise, show only `memory`).
 5. Search across everything with full-text search, and open any file to read it.
 
-That is the complete journey today: **see and search the files that govern your agent.**
+That is the baseline journey today: **see and search the files that govern your agent.** When the host enables vault's writable mode, the same browser UI can edit text files with validation, conflict detection, and a signed audit trail.
 
 ### Coming
 
-- **Edit in the browser** — change a memory or a skill and have the agent reflect it, with guardrails. *(V2)*
 - **Export your agent** — click Export, get a portable `.agent` file you own and can move anywhere. *(V3)*
 - **Hosted backups** — save and restore `.agent` bundles across devices. *(V3.5a)*
 - **One console for many agents** — manage every agent you own from one page. *(V5)*
@@ -61,11 +60,11 @@ That is the complete journey today: **see and search the files that govern your 
 
 ## Journey 2 — Developer self-hosting
 
-**Who you are:** you run OpenClaw or Hermes yourself — on your Mac, a VPS, a NAS, a Raspberry Pi — and you want to inspect (and soon edit and export) your agent's files, from a browser or an MCP client.
+**Who you are:** you run OpenClaw or Hermes yourself — on your Mac, a VPS, a NAS, a Raspberry Pi — and you want to inspect, edit, and eventually export your agent's files, from a browser or an MCP client.
 
 **How you get there:** you run the vault binary yourself. Three shapes, same data model. Full deployment detail — reverse proxies, TLS, LAN and public access — lives in [deployment.md](deployment.md); this is the fast path.
 
-### Today (V1)
+### Today (v0.3.1)
 
 **On your Mac (loopback — the simplest start):**
 
@@ -104,7 +103,7 @@ npx @vesselofone/vault serve --workspace ~/.openclaw/workspace/default --runtime
 }
 ```
 
-You get five read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`. No token needed — the transport is process-local. Adding `--writable` registers three more (`write_vault_file`, `add_frontmatter`, `validate_vault_file`) — see [Editing identity (V2)](#editing-identity-v2).
+You get read tools: `get_vault_tree`, `browse_vault`, `read_vault_file`, `search_vault`, `refresh_index`, and `get_vault_identity`. No token needed — the transport is process-local. Adding `--writable` registers three more (`write_vault_file`, `add_frontmatter`, `validate_vault_file`) — see [Editing identity (V2)](#editing-identity-v2).
 
 **On a VPS, reachable remotely:** run the same container, then put a reverse proxy or tunnel in front to terminate TLS — Caddy, nginx, or Cloudflare Tunnel. Copy-pasteable configs for each are in [deployment.md](deployment.md#public-internet-behind-a-tunnel-or-reverse-proxy). Vault speaks plain HTTP by design and never manages its own certs.
 
@@ -158,7 +157,7 @@ Guardrails apply on every write: secrets/control dirs are blocked, path traversa
 
 **How you get there:** [Pattern A](deployment.md#pattern-a--vessel-hosted). Vessel provisions the VM, the vault sidecar, the Cloudflare tunnel, DNS, certs, and the agent runtime. You access everything through Studio.
 
-### Today (V1)
+### Today (v0.3.1)
 
 1. Sign up at [vesselofone.com](https://vesselofone.com) and provision a vessel. Vault is deployed as a sidecar automatically — there is no separate install step.
 2. Open your vessel's detail page in Studio, where the vault view renders your agent's files inline, or go to `vesselofone.com/vault/<vessel-slug>`.
@@ -166,7 +165,7 @@ Guardrails apply on every write: secrets/control dirs are blocked, path traversa
 
 ### Coming
 
-- **Edit, export, and back up** from Studio. *(V2 / V3 / V3.5a)*
+- **Export and back up** from Studio. *(V3 / V3.5a)*
 - **Multi-agent console** at `vesselofone.com/vault` — every vessel and every registered self-hosted vault in one grid. *(V5)*
 
 > The Vessel-side experience (Studio's vault card, the `/vault` console) lives in the Vessel monorepo, not in this repo. Vault's responsibility is the HTTP REST contract and the file view; Vessel builds the hosting and the UI on top. See [architecture.md](architecture.md#boundary-what-lives-here-vs-in-a-consumer).

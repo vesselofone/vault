@@ -33,7 +33,7 @@ npm run build
 # Stdio mode (MCP over stdin/stdout — what Claude Desktop / Cursor speak)
 node packages/vault/dist/cli.js serve --workspace ~/.openclaw/workspace --runtime openclaw
 
-# HTTP mode (if shipped)
+# HTTP mode
 VAULT_AUTH_TOKEN=$(openssl rand -hex 32) \
   node packages/vault/dist/cli.js serve --workspace ~/.openclaw/workspace --runtime openclaw --http-port 18791
 ```

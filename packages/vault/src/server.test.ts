@@ -720,7 +720,7 @@ describe('MCP write_vault_file', () => {
 
     // `notes/*` is an `other`-type path → no frontmatter contract, so this case
     // stays focused on the hash/concurrency behavior (validation is covered in
-    // vault-index's writer.test.ts).
+    // writer.test.ts).
     const first = (await mcp.client.callTool({
       name: 'write_vault_file',
       arguments: { path: 'notes/a.md', content: 'v1\n' },

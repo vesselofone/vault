@@ -2,6 +2,6 @@
 * @mehulbhardwaj
 
 # Schema changes require coordinated review across all runtime adapters.
-/docs/schema-v1.md @mehulbhardwaj
-/schemas/ @mehulbhardwaj
-/packages/vault-index/src/types.ts @mehulbhardwaj
+/docs/agent-format.md @mehulbhardwaj
+/packages/vault/src/types.ts @mehulbhardwaj
+/packages/vault/src/schemas.ts @mehulbhardwaj

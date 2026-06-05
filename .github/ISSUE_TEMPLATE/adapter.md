@@ -22,9 +22,9 @@ How does this runtime organize files on disk?
 ├── ...
 ```
 
-## Mapping onto vault-schema-v1
+## Mapping onto agent-schema-v1
 
-See [docs/schema-v1.md](../../docs/schema-v1.md) for the full type and frontmatter contract.
+See [docs/agent-format.md](../../docs/agent-format.md) for the full type and frontmatter contract.
 
 | Runtime path or structure | Vault path | Vault type |
 |---|---|---|
@@ -40,5 +40,5 @@ Anything non-obvious — SQLite-backed memory, encrypted files at rest, multi-pr
 - [ ] Add classification rules for runtime-specific path patterns
 - [ ] Cover frontmatter mapping per file type
 - [ ] Test against a real workspace
-- [ ] Document the mapping in `docs/schema-v1.md`
+- [ ] Document the mapping in `docs/agent-format.md`
 - [ ] Add example workspace to `examples/`
