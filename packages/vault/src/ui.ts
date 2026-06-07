@@ -2,10 +2,7 @@
 // JS, no build step, no external dependencies. Baked into @vesselofone/vault and
 // the Docker image, so `npx @vesselofone/vault serve …` gives a working file
 // browser at http://localhost:18791/ with zero extra install — the shipped UI.
-//
-// (The repo also has a React component under packages/vault-ui for embedding the
-// browser in a host React app, but it is private/unpublished — embed by iframing
-// this UI, or build against the wire.)
+// To embed in a host app, iframe /vault/ui or build against the wire.
 
 import { VAULT_VERSION, SCHEMA_VERSION } from './server.js';
 

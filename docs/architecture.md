@@ -40,7 +40,7 @@ This document describes how vault is built today and the contracts that make it 
 
 The Docker image (`ghcr.io/vesselofone/vault`) wraps it on Node 22 LTS Linux with `better-sqlite3` precompiled. Self-hosters who don't want Docker can `npx @vesselofone/vault serve …` directly.
 
-> The repo also holds `packages/vault-ui` — a React `<VaultCard/>` + data client — but it is **private/unpublished**. The shipped UI is the embedded one; to embed in your own app, iframe `/vault/ui` or build against the wire.
+To embed in your own app, iframe `/vault/ui` or build against the wire.
 
 ## Distribution and consumption model
 

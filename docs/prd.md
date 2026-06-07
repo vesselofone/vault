@@ -47,9 +47,7 @@ Goal: any user can see the files that shape their agent's behavior, in human ter
 Goal: a self-hoster gets a usable browser UI without standing up their own React app, and a React host can embed the same view with one component.
 
 - **Embedded UI** — a dependency-free HTML/JS file browser served by the same Node process at `GET /`, `/index.html`, and `/vault/ui`. Same-origin, no CORS dance, no build step. Type-grouped tree, full-text search, file viewer, settings panel with a type filter, and live updates as the agent works.
-- **React component** — `<VaultCard endpoint token pollMs? />` plus a lower-level `createVaultClient`, themeable via CSS variables. **Kept in the repo under `packages/vault-ui` but unpublished (`private: true`) as of v0.3.1** — the shipped UI is the embedded one above. To embed the browser in another app, iframe `/vault/ui` or build against the wire; the React source remains for possible later revival.
-
-> The embedded UI (the shipped surface) and the unpublished React component are two implementations of the same view. The embedded one stays vanilla for the zero-dependency, one-command Docker/npx case. Reviving and publishing the React component is a future decision, not on the current path.
+To embed in another app, iframe `/vault/ui` or build against the wire.
 
 ## V2 — Editable identity *(shipped; manual verification pending)*
 
@@ -110,6 +108,40 @@ Goal: the vault UI is where a user *works with* their agent on its output — no
 
 - **Rendered export** (`md → docx`, `json → xlsx`) and pushing artifacts to Google Drive: a one-way *share-the-output* feature, later, and deliberately distinct from the `.agent` bundle (which is *identity portability*, V3). No two-way Drive comment sync — it breaks the workspace-is-truth model and is brittle.
 
+## V2.6 — Adapter foundations (read-side)
+
+Goal: refactor the adapter boundary so a new runtime is added *outside* core, and validate a runtime-neutral content model against a deliberately diverse sample — read-only — before later phases build on it. Today the two adapters (OpenClaw, Hermes) ship inside core and file classification is a single global path map; both are from the same design family, so a "neutral" model derived from them alone would be over-fit. This phase fixes the seam and pressure-tests the model against a third, divergent runtime first.
+
+**Sequencing.** Numbered after V2.5 but **independent of it, and intended to land before both V2.5 and V3 in execution.** Collaboration's `feedback` type (V2.5) and the `.agent` format (V3) both build on classification and canonical paths; getting the seam and the canonical model right first avoids retrofitting them onto OpenClaw-shaped assumptions later. The read-only half also delivers immediate value on its own — observability of a major new runtime — independent of the portability arc.
+
+**Spike + gate.** This phase is committed only after a thin, throwaway spike: wire the extensible-classification seam and a **read-only Claude Code adapter**, then express all three runtimes (OpenClaw, Hermes, Claude Code) through one canonical vocabulary. The spike answers one question — *does the neutral model survive a divergent runtime, or does it leak?*
+- **Pass** → the canonical vocabulary expresses all three with **no runtime-specific carve-out in core** (no Claude-Code-only escape hatch in the classifier or path model). Promote the seam + read-side model to the full phase below.
+- **Leak** → the model needs per-runtime special-casing to fit Claude Code. The vocabulary is wrong; revise it *before* it becomes load-bearing under V2.5/V3. Days spent, not weeks — the same cheap-spike discipline as V2.5's gate.
+
+**Representative sample (why three, not eight).** The sample is chosen to *span* the two axes that stress the abstraction — path-convention divergence × storage backend — not by popularity: **OpenClaw** (filesystem baseline), **Hermes** (DB-backed / SQLite), **Claude Code** (filesystem but maximally divergent conventions — `CLAUDE.md`, the `~/.claude` tree, JSONL sessions, `SKILL.md` — and the largest real install base). Three points spanning both axes is a genuinely representative set; Codex / Aider / Goose / Cursor are variations on points already covered and are deferred to V3.2.
+
+**Scope**
+
+- **Adapter-extensible classification.** File→type classification moves from one hardcoded global path map to a per-adapter contribution layered over a shared default. Each adapter declares its own path→type rules; no runtime-specific classification remains in core.
+- **Read-side canonical content model.** A runtime-neutral vocabulary of canonical types and canonical paths (instruction/identity file, skill bundle, memory record, cron definition). Each adapter declares its **native→canonical** map — the read/index/export direction only.
+- **Read-only Claude Code adapter** — the third, divergent runtime in the spanning set, validating the model.
+- **Instruction files as first-class identity/config.** `AGENTS.md`, `CLAUDE.md`, and equivalents classify as the agent's declared identity/config rather than `other`.
+- **Read-side conformance checks.** Fixtures classify correctly, `native→canonical` is stable, and the read/write blocklist + immutable paths are honored. (The write-direction half of conformance lands in V3.1.)
+- **Distribution.** List vault in the MCP Registry so any MCP-aware runtime can mount it without bespoke setup — the read observability is the adoption surface.
+
+**Out of scope for V2.6**
+
+- `canonical→native` (the reverse map) and per-adapter write contracts — V3.1.
+- Any runtime beyond the three-runtime spanning set — V3.2.
+- Cross-runtime *translation* between irreconcilable shapes — V4.
+
+**Done when**
+
+- OpenClaw and Hermes are reimplemented through the new seam with no runtime-specific classification left in core.
+- A Claude Code user points vault at their agent and sees its memory, skills, config, and instruction file classified in the looking-glass.
+- The canonical model expresses all three runtimes with no per-runtime carve-out in core (the spike's pass condition, now permanent).
+- Vault is listed in the MCP Registry.
+
 ## V3 — Portable identity (the `.agent` format)
 
 Goal: a user can export their agent as a single portable file and re-import it later, in the same runtime, with no loss. The format becomes a stable open spec that any tool can read and write.
@@ -141,6 +173,52 @@ Goal: a user can export their agent as a single portable file and re-import it l
 - Hosted cloud backup and cross-instance import (V3.5a).
 - Git / Google Drive export destinations (later phase).
 - Git workspace integration (V3.5b).
+
+## V3.1 — Adapter SDK: write-side and conformance
+
+Goal: extend the V2.6 read-side foundation to the *write* direction and formalize the authoring contract, so an external contributor can ship a fully read/write adapter without touching vault core. V2.6 proved the canonical model on the read side against the three-runtime spanning set; this phase adds the reverse map, per-adapter write safety, and the conformance suite — together the bar that lets `agent-schema-v1` drop its provisional status, and the foundation cross-runtime translation (V4) builds on.
+
+**Scope**
+
+- **`canonical→native` reverse map.** Each adapter gains the import/write direction of the V2.6 map, so a canonical file can be materialized at the correct native path for that runtime.
+- **Per-adapter write contracts.** The write path's frontmatter/format validation becomes per-adapter, so a write is rejected if it would produce a file the *target* runtime cannot parse (e.g. a `CLAUDE.md` in a shape Claude Code won't load). The OpenClaw and Hermes contracts from V2 become the first instances; the Claude Code adapter gains its write contract here.
+- **Adapter SDK / authoring kit.** The `RuntimeAdapter` interface (`runtimeId`, `workspaceRoot`, `immutablePaths`, `listFiles()`) plus the V2.6 classification/native→canonical extension points and the write contract above, packaged and documented so a third party can author and ship an adapter without modifying core.
+- **Conformance suite (full).** A runnable test suite an adapter author executes to prove an adapter is correct: it round-trips `native↔canonical` in **both** directions, honors the read/write blocklist and immutable paths, classifies its fixtures correctly, and refuses unsafe writes. (Extends V2.6's read-side checks with the write-direction half.) Passing it is the definition of a correct adapter.
+
+**Out of scope for V3.1**
+
+- Concrete adapters beyond the V2.6 spanning set (V3.2).
+- Cross-runtime *translation* where two runtimes' shapes cannot be reconciled by the canonical model alone (V4). V3.1 completes the bidirectional neutral model; V4 handles the lossy mapping and degradation reporting on top of it.
+
+**Done when**
+
+- The spanning-set adapters (OpenClaw, Hermes, Claude Code) are full read/write through the SDK and pass the conformance suite.
+- An external contributor can author and validate a read/write adapter against published docs plus the conformance suite, with zero changes to vault core — the standing condition for de-provisionalizing `agent-schema-v1`.
+
+## V3.2 — Multi-runtime adapters (breadth)
+
+Goal: extend coverage beyond the V2.6/V3.1 spanning set (OpenClaw, Hermes, Claude Code) to the broader set of runtimes people run. Built entirely on the V2.6 seam and the V3.1 SDK + conformance suite; adds no new core surface. This is where the per-adapter cost stays sublinear: each new adapter is "write fixtures, pass the suite," and adapters outside the core-supported reference set can be community-contributed.
+
+**Scope**
+
+- **Additional filesystem-workspace adapters** (state lives as files on disk): Codex CLI, Aider, Goose, OpenHands (local runtime). Each maps its workspace, instruction file, and skills/memory/session conventions to the canonical model. (Claude Code already landed in V2.6.)
+- **Database-backed adapters** (state in an embedded DB): Cursor and similar SQLite-backed runtimes, following the Hermes pattern of projecting DB rows as synthetic, read-only entries.
+- **Community-contributable.** Adapters beyond the core-supported reference set live as conformance-validated contributions; core supports the reference set, contributors own the long tail. The conformance suite is what makes this safe — a contributed adapter is "correct" exactly when it passes.
+- Each adapter ships **read-only first** (observability); writes are enabled only where that adapter's V3.1 write contract is defined and safe.
+
+**Sequencing note**
+
+The read-only half of an adapter depends only on the V2.6 seam, not on the `.agent` format or hosted storage — so observability for a new runtime can be delivered ahead of the portability and storage phases when that serves adoption. The canonical *round-trip* (needed for export/import/translation) is what couples an adapter to V3 / V3.5a / V4.
+
+**Out of scope for V3.2**
+
+- Cloud/proprietary runtimes with no local state to mount (e.g. Devin) — these need an API integration, not a workspace adapter. Demand-gated, later.
+- Importing an agent *across* these runtimes (V3.5a cross-instance round trip; V4 cross-runtime translation).
+
+**Done when**
+
+- At least one additional filesystem adapter (Codex / Aider / Goose / OpenHands) and the Cursor SQLite adapter pass the conformance suite and render in the looking-glass.
+- A contributed adapter authored outside the core team passes the conformance suite — demonstrating the external-contribution path end to end.
 
 ## V3.5a — Vessel-hosted storage and cross-agent import
 
@@ -193,11 +271,11 @@ A serious user lives in all three. Vault makes them visible to non-developers vi
 
 ## V4 — Cross-runtime portability and live observability
 
-Goal: import an agent across runtimes through explicit translators, and watch the file system change in real time.
+Goal: import an agent across runtimes through explicit translators, and watch the file system change in real time. Builds directly on the bidirectional canonical content model (read side V2.6, write side V3.1) and the V3.2 adapters: most cross-runtime mapping is already handled by each adapter's native↔canonical map, so a translator only has to resolve what the neutral model *cannot* reconcile between two specific runtimes, degrading gracefully on the rest.
 
 **Scope**
 
-- Translator plugin interface: `RuntimeTranslator(from: RuntimeId, to: RuntimeId)`. Each translator declares which file types it handles and degrades gracefully on the rest.
+- Translator plugin interface: `RuntimeTranslator(from: RuntimeId, to: RuntimeId)`, operating over the canonical model. Each translator declares which file types it handles beyond the canonical mapping and degrades gracefully on the rest.
 - First translator: OpenClaw → Hermes (memory: lossless; config: best-effort with a report; skills: declines, surfaces what needs human attention).
 - Import UI surfaces translation results: green for clean, yellow for degraded, red for declined, with reasons per file.
 - `GET /vault/events` (Server-Sent Events) stream emitting create/modify/delete from the workspace as the agent operates. Lets a UI render live what the agent just touched.
@@ -293,13 +371,13 @@ Vault makes agents portable *to the extent that runtimes honor the schema*. For 
 - Emit frontmatter when writing files.
 - Agree on canonical paths (`/memory/SOUL.md` means the same thing everywhere).
 
-OpenClaw and Hermes ship together with vault, so this is mostly an internal coordination problem until a third runtime joins. That coordination is owned by the vault project: schema changes need a runtime impact review.
+OpenClaw and Hermes ship together with vault, so until V2.6 this is mostly an internal coordination problem. From V2.6 on (the extensible seam + read-side canonical model, validated against a divergent third runtime), and completed at V3.1 (the write side + conformance suite), a new runtime joins by authoring an adapter against the published SDK and passing the conformance suite — no core changes — and the canonical content model is where the three requirements above are pinned down once, runtime-neutrally, rather than renegotiated per runtime. That coordination is owned by the vault project: changes to the canonical model or schema need a runtime impact review.
 
 ## Open decisions
 
 These do not block V1 but need to be answered before V3:
 
 - ~~**Bundle format**~~: **Decided 2026-05-29** — `.agent` (custom extension on a zip), spec named `agent-schema-v1`. Vault accepts both `.agent` and `.zip` on import. MIME type `application/vnd.vessel.agent+zip` to register post-V3.
-- ~~**npm scope**~~: **Decided (v0.3.1)** — `@vesselofone/*` (matches the GitHub org), and **one published package**: `@vesselofone/vault` (CLI + servers + embedded UI + library + `./verify`). The React component (`packages/vault-ui`) is kept private/unpublished.
+- ~~**npm scope**~~: **Decided (v0.3.1)** — `@vesselofone/*` (matches the GitHub org), and **one published package**: `@vesselofone/vault` (CLI + servers + embedded UI + library + `./verify`).
 - **License of contributed adapters**: do third-party adapters need to be MIT to live in this repo, or can they be in their own repos under their own licenses?
 - **Marketplace topic name**: `agent-format` is the leading candidate for the GitHub topic that V4.5 surfaces; confirm before announcing.

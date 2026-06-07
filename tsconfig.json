@@ -1,7 +1,6 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/vault" },
-    { "path": "packages/vault-ui" }
+    { "path": "packages/vault" }
   ]
 }

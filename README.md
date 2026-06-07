@@ -72,7 +72,7 @@ npx @vesselofone/vault serve --workspace ~/.openclaw/workspace/default --runtime
 - **BM25 search** over the agent's files with SQLite FTS5
 - **Type-aware view**: files are grouped as `memory`, `skill`, `session`, `canvas`, `cron`, `config`, `other`
 - **Runtime adapters**: OpenClaw and Hermes ship today; new runtimes plug in through a small `RuntimeAdapter` interface
-- **Embedded UI, included**: the same process serves a full HTML file browser at `GET /` and `/vault/ui` — browse, search, edit, and see the agent's `did:key` + verified-audit badge. No separate install; to embed it elsewhere, iframe `/vault/ui`. (A React `<VaultCard/>` lives in the repo under `packages/vault-ui` but is unpublished/internal.)
+- **Embedded UI, included**: the same process serves a full HTML file browser at `GET /` and `/vault/ui` — browse, search, edit, and see the agent's `did:key` + verified-audit badge. No separate install; to embed it elsewhere, iframe `/vault/ui` or build against the wire.
 
 ## Documentation
 

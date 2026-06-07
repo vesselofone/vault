@@ -22,7 +22,7 @@ npm run build
 npm test
 ```
 
-The repo is an npm workspace with two packages: **`@vesselofone/vault`** (`packages/vault/` — the published library + MCP/HTTP servers + CLI + embedded UI + `./verify`) and **`@vesselofone/vault-ui`** (`packages/vault-ui/` — a React component, **private/unpublished**; the shipped UI is the embedded one served at `/vault/ui`).
+The repo is an npm workspace with one package: **`@vesselofone/vault`** (`packages/vault/` — the published library + MCP/HTTP servers + CLI + embedded UI + `./verify`).
 
 ### Running vault against a real workspace
 

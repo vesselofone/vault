@@ -19,10 +19,7 @@ Coupling is **one-directional**: a consumer depends on vault; vault never depend
 on a consumer. Vault *issues* the agent's identity; the host *maps to* it (see
 [identity](#identity--audit)). Don't invert that.
 
-> The repo also contains a React component (`<VaultCard/>`) and a JS data client
-> under `packages/vault-ui`, but it is **private/unpublished** — the shipped UI is
-> the embedded one. To embed the browser in your app, **iframe `/vault/ui`** or
-> build your own against the wire.
+To embed the browser in your app, **iframe `/vault/ui`** or build your own UI against the wire.
 
 ## Integration tiers (simple → powerful)
 
