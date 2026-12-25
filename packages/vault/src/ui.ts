@@ -61,55 +61,63 @@ const UI_HTML = `<!doctype html>
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
   header {
+    position: relative;
     display: flex; align-items: center; gap: 16px;
     padding: 10px 16px; background: var(--panel);
     border-bottom: 1px solid var(--border);
-    height: 48px;
+    min-height: 48px; flex-shrink: 0;
   }
-  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
-  header .meta { font-size: 12px; color: var(--fg-dim); }
+  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+  header .meta { font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
   #identity { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   #identity .sig-ok { color: var(--ok); font-weight: 600; }
   #identity .sig-bad { color: var(--err); font-weight: 600; }
-  header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-dim); }
-  header .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); }
+  header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
+  header .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); flex-shrink: 0; }
   header .status .dot.ok { background: var(--ok); }
   header .status .dot.err { background: var(--err); }
   header input[type="text"] {
     background: var(--bg); border: 1px solid var(--border); color: var(--fg);
-    padding: 5px 10px; border-radius: 4px; width: 240px; font-size: 13px;
+    padding: 5px 10px; border-radius: 4px; width: 240px; max-width: 100%; min-width: 0; font-size: 13px;
   }
   header input[type="text"]:focus { outline: none; border-color: var(--accent); }
   header button {
     background: var(--bg); border: 1px solid var(--border); color: var(--fg-dim);
-    padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 12px;
+    padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap;
   }
   header button:hover { color: var(--fg); border-color: var(--fg-dim); }
-  main { display: grid; grid-template-columns: 280px 1fr; height: calc(100% - 49px); }
-  aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; }
+  .header-controls { display: contents; }
+  .menu-toggle { display: none; }
+  .drawer-header { display: none; }
+  .drawer-backdrop { display: none; }
+  main { display: grid; grid-template-columns: 280px 1fr; flex: 1; min-height: 0; position: relative; }
+  aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; min-height: 0; }
+  #sidebar-content { min-width: 0; }
   aside .type-group { margin-bottom: 12px; }
   aside .type-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-dim); padding: 4px 8px; display: flex; align-items: center; gap: 6px; }
   aside .type-label .badge { background: var(--panel-2); padding: 1px 6px; border-radius: 8px; font-size: 10px; color: var(--fg-dim); margin-left: auto; }
-  aside .type-label .swatch { width: 6px; height: 6px; border-radius: 50%; }
+  aside .type-label .swatch { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
   aside .file-item {
     padding: 4px 8px 4px 22px; cursor: pointer; border-radius: 4px;
     display: flex; align-items: center; gap: 8px;
-    font-size: 13px; color: var(--fg);
+    font-size: 13px; color: var(--fg); min-width: 0;
   }
+  aside .file-item > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   aside .file-item:hover { background: var(--panel-2); }
   aside .file-item.selected { background: var(--panel-2); color: var(--accent); }
-  aside .file-item .size { font-size: 10px; color: var(--fg-dim); margin-left: auto; }
+  aside .file-item .size { font-size: 10px; color: var(--fg-dim); margin-left: auto; flex-shrink: 0; }
   aside .empty, aside .loading, aside .err { padding: 8px; color: var(--fg-dim); font-size: 12px; }
   aside .err { color: var(--err); }
-  section { padding: 16px; overflow-y: auto; }
-  section .breadcrumb { font-size: 12px; color: var(--fg-dim); margin-bottom: 12px; font-family: ui-monospace, "SF Mono", monospace; }
+  section { padding: 16px; overflow-y: auto; min-width: 0; min-height: 0; }
+  section .breadcrumb { font-size: 12px; color: var(--fg-dim); margin-bottom: 12px; font-family: ui-monospace, "SF Mono", monospace; overflow-wrap: anywhere; word-break: break-word; }
   section pre {
     background: var(--panel); border: 1px solid var(--border);
     padding: 12px 16px; border-radius: 6px;
     font: 13px/1.5 ui-monospace, "SF Mono", monospace;
     color: var(--fg); white-space: pre-wrap; word-break: break-word;
-    margin: 0;
+    margin: 0; max-width: 100%; overflow-x: auto;
   }
   section .empty {
     color: var(--fg-dim); text-align: center; padding: 80px 24px;
@@ -123,13 +131,14 @@ const UI_HTML = `<!doctype html>
   }
   .auth-screen {
     display: flex; align-items: center; justify-content: center;
-    height: 100%; flex-direction: column; gap: 16px;
+    flex: 1; width: 100%; height: 100%; padding: 16px;
+    flex-direction: column; gap: 16px;
   }
   .auth-screen h2 { margin: 0; font-size: 18px; font-weight: 600; }
   .auth-screen p { margin: 0; color: var(--fg-dim); max-width: 360px; text-align: center; font-size: 13px; }
   .auth-screen input {
     background: var(--panel); border: 1px solid var(--border); color: var(--fg);
-    padding: 8px 12px; border-radius: 4px; width: 360px; font-family: ui-monospace, monospace; font-size: 13px;
+    padding: 8px 12px; border-radius: 4px; width: min(360px, 100%); font-family: ui-monospace, monospace; font-size: 13px;
   }
   .auth-screen input:focus { outline: none; border-color: var(--accent); }
   .auth-screen button {
@@ -163,13 +172,14 @@ const UI_HTML = `<!doctype html>
   /* Settings popover — anchored to the gear button in the header. */
   .settings-panel {
     position: absolute;
-    top: 44px; right: 12px;
+    top: calc(100% + 4px); right: 12px;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 12px 14px;
     min-width: 220px;
-    z-index: 20;
+    max-width: calc(100vw - 24px);
+    z-index: 25;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
   }
   .settings-panel.hidden { display: none; }
@@ -200,38 +210,162 @@ const UI_HTML = `<!doctype html>
   }
   .settings-actions button:hover { color: var(--fg); border-color: var(--fg-dim); }
   /* Editor (V2 — writable). */
-  section .actions { display: flex; gap: 8px; margin: 10px 0; }
+  section .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
   section button.edit-btn { background: var(--accent); color: var(--aether); border: none; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; }
   section button.edit-btn:disabled { opacity: 0.6; cursor: default; }
   section button.ghost-btn { background: transparent; border: 1px solid var(--border); color: var(--fg-dim); padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; }
   section button.ghost-btn:hover { color: var(--fg); border-color: var(--fg-dim); }
-  section textarea.raw-edit { width: 100%; min-height: 320px; background: var(--panel); border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 12px; font: 13px/1.5 ui-monospace, "SF Mono", monospace; box-sizing: border-box; }
+  section textarea.raw-edit { width: 100%; max-width: 100%; min-width: 0; min-height: 320px; background: var(--panel); border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 12px; font: 13px/1.5 ui-monospace, "SF Mono", monospace; box-sizing: border-box; }
   section .fm-card { display: flex; gap: 8px; margin-bottom: 6px; align-items: center; }
-  section .fm-card input.k { width: 150px; background: var(--panel-2); border: 1px solid var(--border); color: var(--fg-dim); border-radius: 4px; padding: 6px 8px; font-family: ui-monospace, monospace; }
-  section .fm-card input.v { flex: 1; background: var(--panel); border: 1px solid var(--border); color: var(--fg); border-radius: 4px; padding: 6px 8px; }
+  section .fm-card input.k { width: 150px; min-width: 0; background: var(--panel-2); border: 1px solid var(--border); color: var(--fg-dim); border-radius: 4px; padding: 6px 8px; font-family: ui-monospace, monospace; }
+  section .fm-card input.v { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--border); color: var(--fg); border-radius: 4px; padding: 6px 8px; }
   section .fm-card input.v.bad { border-color: var(--err); }
-  section .editor-issues { background: rgba(248,113,113,0.1); border: 1px solid var(--err); color: var(--err); padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 12px; }
-  section .editor-conflict { background: rgba(251,191,36,0.1); border: 1px solid var(--warn); color: var(--warn); padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  section .editor-issues { background: rgba(248,113,113,0.1); border: 1px solid var(--err); color: var(--err); padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 12px; overflow-wrap: anywhere; }
+  section .editor-conflict { background: rgba(251,191,36,0.1); border: 1px solid var(--warn); color: var(--warn); padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
   section .editor-hint { color: var(--fg-dim); font-size: 11px; margin-top: 6px; }
+  /* Responsive mobile layout (<= 768px): collapsible drawer + wrapped header. */
+  @media (max-width: 768px) {
+    header {
+      flex-wrap: wrap;
+      gap: 6px 8px;
+      padding: 8px 12px;
+      min-height: 48px;
+    }
+    .menu-toggle {
+      display: inline-flex; align-items: center; gap: 4px;
+      flex-shrink: 0; padding: 5px 9px;
+      color: var(--fg);
+    }
+    header #meta { display: none; }
+    .header-controls {
+      display: flex; align-items: center; gap: 6px;
+      margin-left: auto; flex-shrink: 0;
+    }
+    header #refresh .btn-label { display: none; }
+    header button { padding: 5px 8px; }
+    header input[type="text"] {
+      order: 2;
+      flex: 1 1 100%;
+      width: 100%;
+      min-width: 0;
+    }
+    header #identity {
+      order: 3;
+      font-size: 11px;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    header .status {
+      order: 4;
+      font-size: 11px;
+      margin-left: 0;
+    }
+    .settings-panel {
+      right: 8px;
+      max-width: calc(100vw - 16px);
+    }
+    main {
+      display: block;
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    aside {
+      position: fixed;
+      top: 0; left: 0; bottom: 0;
+      width: min(300px, 85vw);
+      max-width: 100vw;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 40;
+      transform: translateX(-100%);
+      visibility: hidden;
+      transition: transform 0.2s ease, visibility 0.2s ease;
+    }
+    body.drawer-open aside {
+      transform: translateX(0);
+      visibility: visible;
+      box-shadow: 4px 0 24px rgba(0, 0, 0, 0.55);
+    }
+    .drawer-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .drawer-title {
+      font-size: 12px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--fg-dim);
+    }
+    .drawer-header button {
+      background: transparent; border: 1px solid var(--border); color: var(--fg-dim);
+      padding: 3px 8px; border-radius: 4px; cursor: pointer; font-size: 12px;
+    }
+    .drawer-header button:hover { color: var(--fg); border-color: var(--fg-dim); }
+    #sidebar-content {
+      flex: 1; overflow-y: auto; padding: 8px;
+    }
+    .drawer-backdrop {
+      display: block;
+      position: fixed; inset: 0;
+      background: rgba(10, 15, 30, 0.6);
+      z-index: 30;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    body.drawer-open .drawer-backdrop {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    section {
+      height: 100%;
+      padding: 12px;
+      overflow-y: auto;
+    }
+    section .empty { padding: 48px 16px; }
+    section .fm-card { flex-wrap: wrap; }
+    section .fm-card input.k { width: auto; flex: 1 1 120px; }
+    section .fm-card .rm { order: 1; }
+    section .fm-card input.v { flex: 1 1 100%; order: 2; }
+    section textarea.raw-edit { min-height: 240px; }
+  }
 </style>
 </head>
 <body>
 <header>
+  <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle files" aria-expanded="false" aria-controls="sidebar">☰ Files</button>
   <h1>Vault</h1>
   <span class="meta" id="meta">v__VAULT_VERSION__ · __SCHEMA_VERSION__</span>
   <span class="meta" id="identity" title="The agent's self-owned did:key"></span>
   <input type="text" id="search" placeholder="Search files...">
-  <button id="refresh" title="Re-index workspace">↻ Refresh</button>
-  <button id="settings" title="Settings">⚙</button>
-  <button id="logout" title="Forget token">Log out</button>
+  <div class="header-controls">
+    <button id="refresh" title="Re-index workspace">↻<span class="btn-label"> Refresh</span></button>
+    <button id="settings" title="Settings">⚙</button>
+    <button id="logout" title="Forget token">Log out</button>
+  </div>
   <span class="status">
     <span class="dot" id="status-dot"></span>
     <span id="status-text">connecting…</span>
   </span>
+  <div id="settings-panel" class="settings-panel hidden"></div>
 </header>
-<div id="settings-panel" class="settings-panel hidden"></div>
+<div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
 <main>
-  <aside id="sidebar"><div class="loading">Loading…</div></aside>
+  <aside id="sidebar" aria-label="Vault files">
+    <div class="drawer-header">
+      <span class="drawer-title">Files</span>
+      <button id="drawer-close" type="button" aria-label="Close files">✕</button>
+    </div>
+    <div id="sidebar-content"><div class="loading">Loading…</div></div>
+  </aside>
   <section id="viewer">
     <div class="empty">Select a file from the sidebar.</div>
   </section>
@@ -246,11 +380,26 @@ const UI_HTML = `<!doctype html>
   };
 
   const $ = (id) => document.getElementById(id);
-  const sidebar = $('sidebar');
+  const sidebar = $('sidebar-content');
   const viewer = $('viewer');
   const searchInput = $('search');
   const statusDot = $('status-dot');
   const statusText = $('status-text');
+  const menuToggle = $('menu-toggle');
+  const drawerClose = $('drawer-close');
+  const drawerBackdrop = $('drawer-backdrop');
+  const mobileQuery = window.matchMedia('(max-width: 768px)');
+
+  function setDrawerOpen(open) {
+    const isOpen = !!open && mobileQuery.matches;
+    document.body.classList.toggle('drawer-open', isOpen);
+    if (menuToggle) menuToggle.setAttribute('aria-expanded', String(isOpen));
+    if (drawerBackdrop) drawerBackdrop.setAttribute('aria-hidden', String(!isOpen));
+  }
+
+  function closeDrawerOnMobile() {
+    if (mobileQuery.matches) setDrawerOpen(false);
+  }
 
   // Token can arrive three ways, in order of precedence:
   //   1. URL fragment #token=... (one-click link from Studio, OpenClaw, etc.)
@@ -461,6 +610,7 @@ const UI_HTML = `<!doctype html>
 
   async function showFile(path) {
     selectedPath = path;
+    closeDrawerOnMobile();
     sidebar.querySelectorAll('.file-item').forEach((el) => {
       el.classList.toggle('selected', el.dataset.path === path);
     });
@@ -677,7 +827,28 @@ const UI_HTML = `<!doctype html>
   searchInput.addEventListener('input', (e) => {
     clearTimeout(searchTimer);
     const q = e.target.value.trim();
+    if (q && mobileQuery.matches) setDrawerOpen(true);
     searchTimer = setTimeout(() => runSearch(q), 300);
+  });
+
+  if (menuToggle) {
+    menuToggle.addEventListener('click', () => {
+      setDrawerOpen(!document.body.classList.contains('drawer-open'));
+    });
+  }
+  if (drawerClose) {
+    drawerClose.addEventListener('click', () => setDrawerOpen(false));
+  }
+  if (drawerBackdrop) {
+    drawerBackdrop.addEventListener('click', () => setDrawerOpen(false));
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) {
+      setDrawerOpen(false);
+    }
+  });
+  mobileQuery.addEventListener('change', (e) => {
+    if (!e.matches) setDrawerOpen(false);
   });
 
   $('refresh').addEventListener('click', async () => {
@@ -713,6 +884,7 @@ const UI_HTML = `<!doctype html>
   });
 
   function promptAuth(errMsg) {
+    document.body.classList.remove('drawer-open');
     document.body.innerHTML = ''
       + '<div class="auth-screen">'
       + '<h2>Vault</h2>'

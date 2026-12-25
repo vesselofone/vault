@@ -6,6 +6,7 @@ dist/
 .env.*
 *.sqlite
 *.db
+.DS_Store
 
 # Local-only internal docs — never commit (strategy, pricing, competitive notes)
 *.local.md

@@ -45,15 +45,30 @@ export class VaultFts {
   }
 
   search(query: string, limit = 20): SearchResult[] {
-    const rows = this.db
-      .prepare(
-        `SELECT path, rank, snippet(vault_fts, 1, '[', ']', '...', 20) AS excerpt
-         FROM vault_fts
-         WHERE vault_fts MATCH ?
-         ORDER BY rank
-         LIMIT ?`
-      )
-      .all(query, limit) as { path: string; rank: number; excerpt: string }[];
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    const stmt = this.db.prepare(
+      `SELECT path, rank, snippet(vault_fts, 1, '[', ']', '...', 20) AS excerpt
+       FROM vault_fts
+       WHERE vault_fts MATCH ?
+       ORDER BY rank
+       LIMIT ?`
+    );
+
+    let rows: { path: string; rank: number; excerpt: string }[];
+    try {
+      rows = stmt.all(trimmed, limit) as { path: string; rank: number; excerpt: string }[];
+    } catch (err) {
+      // Raw user input like `code-review`, `must-not-leak`, or `did:key` is not
+      // valid FTS5 MATCH syntax. Fall back to quoted literal tokens instead of
+      // failing the request with a 500 error.
+      const msg = err instanceof Error ? err.message : '';
+      if (!/fts5:|no such column|unterminated string/i.test(msg)) throw err;
+      const safe = toQuotedFtsQuery(trimmed);
+      if (!safe) return [];
+      rows = stmt.all(safe, limit) as { path: string; rank: number; excerpt: string }[];
+    }
 
     return rows.map(r => ({
       path: r.path,
@@ -65,6 +80,14 @@ export class VaultFts {
   close(): void {
     this.db.close();
   }
+}
+
+function toQuotedFtsQuery(raw: string): string {
+  return raw
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(token => `"${token.replace(/"/g, '""')}"`)
+    .join(' ');
 }
 
 function isText(mimeType: string): boolean {
