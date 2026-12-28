@@ -38,6 +38,13 @@
     "@types/better-sqlite3": "^7.6.0",
     "@types/js-yaml": "^4.0.9"
   },
+  "mcpName": "io.github.vesselofone/vault",
+  "keywords": ["mcp", "agent", "vault", "memory", "workspace", "did:key", "audit"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vesselofone/vault.git"
+  },
+  "homepage": "https://github.com/vesselofone/vault",
   "publishConfig": {
     "access": "public"
   }
