@@ -1,5 +1,7 @@
 # Vision
 
+> **Update (Dec 2026):** The optional Vessel-hosted storage service described below is paused. Vault stands on its own as an independent MIT-licensed sidecar focused on two jobs — **memory ownership** (plain Markdown/Git you control) and **interoperability across agent types** (MCP + HTTP + signed audit logs) — supporting multiple stacked, scoped Vault instances (e.g., private writable internal Vault vs. read-only `public-export/` Vault vs. company/tenant Vault).
+
 ## The problem
 
 An AI agent's behavior is shaped by a small set of files on disk: an identity prompt, a memory bank, a skills folder, schedules, configuration. Together these are the agent — change them and the agent changes.

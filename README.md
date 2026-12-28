@@ -8,7 +8,14 @@ Independent, MIT-licensed, no account required.
 
 ## Why
 
-Agents accumulate identity across markdown files, skills, schedules, and config, but today that state is hard to inspect, locked into one runtime's layout, and awkward to move. Vault treats the workspace filesystem as a stable, human-readable product surface: inspect what shapes an agent's behavior, verify who changed what, and keep the data portable as runtimes change.
+Agents accumulate identity, preferences, and knowledge across markdown files, skills, schedules, and config — but today that state is locked inside a single vendor or runtime and fragments every time you switch tools.
+
+Vault exists to do **two jobs** cleanly:
+
+1. **Ownership:** Your memories, identity, and skills stay in plain Markdown and Git on disk that you own — never trapped inside a hosted AI app. Models and harnesses come and go; your memory stays yours.
+2. **Interoperability across agent types:** Coding agents, personal assistants, Claude/Codex/Gemini/OpenClaw/Hermes, and external bots all read and write through one contract (MCP stdio + HTTP REST + Markdown + Ed25519 signed audit logs).
+
+You can stack **multiple scoped memory layers** by running separate Vault instances for each trust boundary — for example, a writable private Vault for personal/internal agent loops alongside a read-only allowlisted `public-export/` Vault for public-facing sites or Q&A bots, or a dedicated company/project Vault. Every agent mounts only the layers it is allowed to read or write.
 
 See [docs/vision.md](docs/vision.md) for the full thesis.
 
