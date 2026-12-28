@@ -90,6 +90,14 @@ For the concrete, step-by-step journey each of these audiences takes — and wha
 - A storage layer. The open-source sidecar indexes what the agent already has; it does not host anything. (Hosted storage is the *separate, optional, paid* Vessel layer described in [The Vessel Vault service](#the-vessel-vault-service) — not a function of the sidecar.)
 - A coordination layer between agents. Agent-to-agent contracts live elsewhere.
 
+## Future seams for multi-worker & team deployments (planned, not built yet)
+
+As Vault hardens as a local sidecar, three architectural seams are worth keeping clean so multi-worker and team deployments remain additive rather than requiring a rewrite:
+
+1. **Generic `vault.yaml` `RuntimeAdapter`.** Drive classification, ignores, and immutable paths from a declarative workspace contract rather than OpenClaw- or Hermes-specific assumptions.
+2. **Remote HTTP / Streamable-HTTP MCP transport with pluggable per-role actor identity.** Extend beyond the local `stdio = agent` / `http = human` convention so remote callers and scoped service roles carry distinct, auditable actor identities.
+3. **Optimistic-concurrency / Git-serialized writes for concurrent ephemeral workers.** Preserve safe conflict detection and serialized write commits when multiple short-lived workers operate against a shared workspace.
+
 ## The long bet
 
 If vault is right, the question "what agent do you use?" becomes separable from "what runtime are you on this week?" Identity becomes a file you carry, not a tenant you rent. The ecosystem of agent-aware tools — backup, audit, migration, marketplaces, evaluation — has a single interchange to build against. The same opening that container images created for application portability, vault wants to create for agent portability.
