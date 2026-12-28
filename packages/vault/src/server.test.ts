@@ -761,3 +761,61 @@ describe('MCP write_vault_file', () => {
     await mcp.close();
   });
 });
+
+describe('createHttpServer — .vault-state exclusion', () => {
+  let workspaceDir: string;
+  let stateDir: string;
+  let prevStateDir: string | undefined;
+  let server: http.Server;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    workspaceDir = makeWorkspace();
+    mkdirSync(path.join(workspaceDir, '.vault-state'), { recursive: true });
+    writeFileSync(path.join(workspaceDir, '.vault-state', 'internal.token'), 'canary-vault-state-secret-99\n');
+    writeFileSync(path.join(workspaceDir, '.vault-state', 'pids.json'), '{"internal":{"pid":1234}}\n');
+    stateDir = mkdtempSync(path.join(os.tmpdir(), 'vault-state-http-'));
+    prevStateDir = process.env['VAULT_STATE_DIR'];
+    process.env['VAULT_STATE_DIR'] = stateDir;
+    server = createHttpServer(
+      { agentId: 'test-agent-vs', workspaceRoot: workspaceDir, runtime: 'openclaw', writable: true },
+      { port: 0, authToken: TEST_TOKEN, allowedOrigins: ['https://vesselofone.com'] },
+    );
+    const port = await listenOnRandomPort(server);
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterEach(async () => {
+    await closeServer(server);
+    rmSync(workspaceDir, { recursive: true, force: true });
+    rmSync(stateDir, { recursive: true, force: true });
+    if (prevStateDir === undefined) delete process.env['VAULT_STATE_DIR'];
+    else process.env['VAULT_STATE_DIR'] = prevStateDir;
+  });
+
+  it('excludes .vault-state from tree, search, read, and write', async () => {
+    const headers = { Authorization: `Bearer ${TEST_TOKEN}` };
+
+    const treeRes = await fetch(`${baseUrl}/vault/tree`, { headers });
+    expect(treeRes.status).toBe(200);
+    const treeText = await treeRes.text();
+    expect(treeText).not.toContain('.vault-state');
+    expect(treeText).not.toContain('internal.token');
+
+    const readRes = await fetch(`${baseUrl}/vault/file?path=.vault-state/internal.token`, { headers });
+    expect(readRes.status).toBe(403);
+
+    const searchRes = await fetch(`${baseUrl}/vault/search?q=canary-vault-state-secret-99`, { headers });
+    expect(searchRes.status).toBe(200);
+    expect(await searchRes.json()).toEqual([]);
+
+    const writeRes = await fetch(`${baseUrl}/vault/file`, {
+      method: 'PUT',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '.vault-state/pids.json', content: '{}' }),
+    });
+    expect(writeRes.status).toBe(403);
+    const writeBody = (await writeRes.json()) as { error: string };
+    expect(writeBody.error).toBe('blocked');
+  });
+});

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { RuntimeAdapter, AdapterFile } from '../types.js';
 
-const SKIP_DIRS = new Set(['.memory', 'browser', 'node_modules', '.git']);
+const SKIP_DIRS = new Set(['.memory', 'browser', 'node_modules', '.git', '.vault-state']);
 const SKIP_FILES = new Set(['.env', '.env.local', '.env.production']);
 
 export class OpenClawAdapter implements RuntimeAdapter {

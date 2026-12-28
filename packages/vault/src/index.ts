@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { RuntimeAdapter, VaultEntry, VaultIndex, FileType, RuntimeId } from './types.js';
 import { parseFrontmatter, extractDescription } from './frontmatter.js';
 import { hashContent } from './hash.js';
+import { isReadBlocked } from './paths.js';
 import { VaultFts, type SearchResult } from './fts.js';
 
 export { OpenClawAdapter } from './adapters/openclaw.js';
@@ -107,7 +108,7 @@ export class VaultIndexer {
   }
 
   async rebuild(): Promise<VaultIndex> {
-    const files = await this.adapter.listFiles();
+    const files = (await this.adapter.listFiles()).filter((f) => !isReadBlocked(f.relPath));
     const entries: VaultEntry[] = files.map(f => this.toEntry(f.relPath, f.absPath, f.sizeBytes, f.modifiedAt));
 
     this.fts.rebuild(entries, relPath => this.readText(relPath));

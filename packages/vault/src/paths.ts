@@ -8,7 +8,7 @@ import { VaultWriteError } from './errors.js';
 // Read blocklist — checks every normalized path segment (case-insensitive) so
 // secrets tucked inside nested directories are blocked too.
 const SAFE_ENV_FILES = new Set(['.env.example', '.env.sample', '.env.template']);
-const READ_BLOCKED_NAMES = new Set(['credentials', 'secrets', 'id_rsa', 'id_ed25519']);
+const READ_BLOCKED_NAMES = new Set(['credentials', 'secrets', 'id_rsa', 'id_ed25519', '.vault-state']);
 const READ_BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx'];
 
 // Write blocklist adds runtime-internal control dirs on top of the read list.
@@ -46,7 +46,7 @@ function normalize(p: string): string {
 /**
  * Read blocklist checked against every path segment (case-insensitive):
  * - `.env` and `.env.*`, except safe templates (`.env.example`, `.env.sample`, `.env.template`)
- * - segments named `credentials` or `secrets`
+ * - segments named `credentials`, `secrets`, or `.vault-state`
  * - filenames ending in `.pem`, `.key`, `.p12`, `.pfx`, or named `id_rsa` / `id_ed25519`
  */
 export function isReadBlocked(relPath: string): boolean {

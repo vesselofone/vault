@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { RuntimeAdapter, AdapterFile } from '../types.js';
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'tmp']);
+const SKIP_DIRS = new Set(['node_modules', '.git', 'tmp', '.vault-state']);
 const SKIP_FILES = new Set(['.env', '.env.local']);
 
 export class HermesAdapter implements RuntimeAdapter {

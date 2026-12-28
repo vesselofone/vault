@@ -75,6 +75,19 @@ describe('isReadBlocked', () => {
     expect(isReadBlocked('.ssh/ID_ED25519')).toBe(true);
     expect(isReadBlocked('.ssh/id_rsa.pub')).toBe(false);
   });
+
+  it('blocks .vault-state across read and write (root, nested, any case)', () => {
+    expect(isReadBlocked('.vault-state')).toBe(true);
+    expect(isReadBlocked('.vault-state/internal.token')).toBe(true);
+    expect(isReadBlocked('.vault-state/pids.json')).toBe(true);
+    expect(isReadBlocked('.VAULT-STATE/internal/audit.key')).toBe(true);
+    expect(isReadBlocked('nested/.vault-state/secret.txt')).toBe(true);
+    expect(isWriteBlocked('.vault-state')).toBe(true);
+    expect(isWriteBlocked('.vault-state/internal.token')).toBe(true);
+    expect(isWriteBlocked('.vault-state/pids.json')).toBe(true);
+    expect(isWriteBlocked('.VAULT-STATE/internal/audit.key')).toBe(true);
+    expect(isWriteBlocked('nested/.vault-state/secret.txt')).toBe(true);
+  });
 });
 
 describe('isWriteBlocked', () => {
