@@ -46,9 +46,34 @@ describe('isReadBlocked', () => {
   it('blocks .env* and credentials/, allows identity files', () => {
     expect(isReadBlocked('.env')).toBe(true);
     expect(isReadBlocked('.env.local')).toBe(true);
+    expect(isReadBlocked('.env.staging')).toBe(true);
+    expect(isReadBlocked('nested/.env.secret')).toBe(true);
+    expect(isReadBlocked('nested/.ENV.PROD')).toBe(true);
     expect(isReadBlocked('credentials/key.pem')).toBe(true);
+    expect(isReadBlocked('credentials/token.json')).toBe(true);
+    expect(isReadBlocked('nested/Credentials/token.json')).toBe(true);
     expect(isReadBlocked('memory/SOUL.md')).toBe(false);
     expect(isReadBlocked('skills/x/SKILL.md')).toBe(false);
+  });
+
+  it('allows safe .env template files', () => {
+    expect(isReadBlocked('.env.example')).toBe(false);
+    expect(isReadBlocked('.env.sample')).toBe(false);
+    expect(isReadBlocked('.env.template')).toBe(false);
+    expect(isReadBlocked('config/.ENV.EXAMPLE')).toBe(false);
+  });
+
+  it('blocks secrets dirs, key/cert extensions, and ssh private keys', () => {
+    expect(isReadBlocked('secrets/api.json')).toBe(true);
+    expect(isReadBlocked('app/SECRETS/config.yaml')).toBe(true);
+    expect(isReadBlocked('keys/server.pem')).toBe(true);
+    expect(isReadBlocked('nested/foo.key')).toBe(true);
+    expect(isReadBlocked('certs/client.p12')).toBe(true);
+    expect(isReadBlocked('certs/client.PFX')).toBe(true);
+    expect(isReadBlocked('id_rsa')).toBe(true);
+    expect(isReadBlocked('id_ed25519')).toBe(true);
+    expect(isReadBlocked('.ssh/ID_ED25519')).toBe(true);
+    expect(isReadBlocked('.ssh/id_rsa.pub')).toBe(false);
   });
 });
 

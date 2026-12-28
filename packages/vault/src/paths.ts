@@ -5,9 +5,11 @@ import { VaultWriteError } from './errors.js';
 // transports, so there is one implementation of "is this path safe / allowed".
 // Invariants #2 (no secrets) and #4 (path-traversal safety) live here.
 
-// Read blocklist — moved verbatim from server.ts's isBlocked. First-segment or
-// whole-path match against these names.
-const READ_BLOCKED = new Set(['.env', '.env.local', '.env.production', 'credentials']);
+// Read blocklist — checks every normalized path segment (case-insensitive) so
+// secrets tucked inside nested directories are blocked too.
+const SAFE_ENV_FILES = new Set(['.env.example', '.env.sample', '.env.template']);
+const READ_BLOCKED_NAMES = new Set(['credentials', 'secrets', 'id_rsa', 'id_ed25519']);
+const READ_BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx'];
 
 // Write blocklist adds runtime-internal control dirs on top of the read list.
 // Adapter-declared immutable prefixes are layered in via isWriteBlocked's arg.
@@ -37,19 +39,29 @@ export function resolveWorkspacePath(workspaceRoot: string, relPath: string): st
   return resolved;
 }
 
-function firstSegment(p: string): string {
-  return normalize(p).split('/')[0] ?? '';
-}
-
 function normalize(p: string): string {
   return p.replace(/\\/g, '/').replace(/^\.?\//, '');
 }
 
-/** The existing read blocklist: .env*, credentials/. */
+/**
+ * Read blocklist checked against every path segment (case-insensitive):
+ * - `.env` and `.env.*`, except safe templates (`.env.example`, `.env.sample`, `.env.template`)
+ * - segments named `credentials` or `secrets`
+ * - filenames ending in `.pem`, `.key`, `.p12`, `.pfx`, or named `id_rsa` / `id_ed25519`
+ */
 export function isReadBlocked(relPath: string): boolean {
-  const p = normalize(relPath);
-  const first = firstSegment(p);
-  return READ_BLOCKED.has(first) || READ_BLOCKED.has(p);
+  const segments = normalize(relPath).split('/').filter(Boolean);
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    if (READ_BLOCKED_NAMES.has(lower)) return true;
+    if (lower === '.env' || (lower.startsWith('.env.') && !SAFE_ENV_FILES.has(lower))) {
+      return true;
+    }
+    if (READ_BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
